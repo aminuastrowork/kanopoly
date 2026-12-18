@@ -288,6 +288,61 @@ function settleBankruptAssets(
   }
 }
 
+function isLegacyAndroidDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android\s+[4567]\b/i.test(navigator.userAgent || '');
+}
+
+function getRoomParamFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const search = window.location.search || '';
+  if (!search) return null;
+  try {
+    if (typeof URLSearchParams !== 'undefined') {
+      const val = new URLSearchParams(search).get('room');
+      if (val) return val.trim().toUpperCase();
+    }
+  } catch {
+    // Fall through to regex parser for older Android WebViews
+  }
+  const match = search.match(/(?:^|[?&])room=([^&]+)/i);
+  if (!match || !match[1]) return null;
+  try {
+    return decodeURIComponent(match[1].replace(/\+/g, ' ')).trim().toUpperCase();
+  } catch {
+    return match[1].trim().toUpperCase();
+  }
+}
+
+async function copyTextSafely(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand for Android 6 Chrome < 66 and embedded WebViews
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    const copied = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   // Hydrate saved match & player preferences once on mount (prevents lobby flash on refresh)
   const bootRef = useRef<{
@@ -303,7 +358,7 @@ export default function App() {
   if (bootRef.current === null) {
     let hasUrlInvite = false;
     try {
-      const invited = new URLSearchParams(window.location.search).get('room')?.trim().toUpperCase();
+      const invited = getRoomParamFromUrl();
       hasUrlInvite = Boolean(invited && /^[A-Z2-9]{4}$/.test(invited));
     } catch {
       hasUrlInvite = false;
@@ -421,8 +476,8 @@ export default function App() {
     () => boot.local?.localMode ?? boot.prefs.localMode ?? '2ai'
   );
 
-  // Camera & Audio (Crisp gentle 3D tilt on mobile screens)
-  const [is3D, setIs3D] = useState(() => boot.prefs.is3D ?? true);
+  // Camera & Audio (Default to smooth 2D on legacy Android 4-7 GPUs unless user chose 3D)
+  const [is3D, setIs3D] = useState(() => boot.prefs.is3D ?? !isLegacyAndroidDevice());
   const [camRotX, setCamRotX] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth < 640 ? 12 : 32
   );
@@ -517,11 +572,13 @@ export default function App() {
     []
   );
 
-  // Parse Shareable Invite Link (?room=XXXX) on mount
+  // Tag legacy Android 4-7 browsers for lightweight GPU styling and parse invite link (?room=XXXX)
   useEffect(() => {
+    if (isLegacyAndroidDevice()) {
+      document.documentElement.classList.add('legacy-android');
+    }
     try {
-      const params = new URLSearchParams(window.location.search);
-      const invited = params.get('room')?.trim().toUpperCase();
+      const invited = getRoomParamFromUrl();
       if (invited && /^[A-Z2-9]{4}$/.test(invited)) {
         setInvitedRoomCode(invited);
         setJoinCode(invited);
@@ -2920,24 +2977,20 @@ export default function App() {
 
   const handleCopyRoomCode = useCallback(async () => {
     if (!roomCode) return;
-    try {
-      await navigator.clipboard.writeText(roomCode);
+    const ok = await copyTextSafely(roomCode);
+    if (ok) {
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1800);
-    } catch {
-      // Fallback ignored
     }
   }, [roomCode]);
 
   const handleCopyInviteLink = useCallback(async () => {
     if (!roomCode) return;
-    try {
-      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
-      await navigator.clipboard.writeText(inviteUrl);
+    const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
+    const ok = await copyTextSafely(inviteUrl);
+    if (ok) {
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2000);
-    } catch {
-      // Fallback ignored
     }
   }, [roomCode]);
 
@@ -3349,7 +3402,7 @@ export default function App() {
   const mobileHasPardon = Boolean(activePlayer && (activePlayer.jailFreeCards || 0) > 0);
 
   return (
-    <div className="min-h-[100dvh] flex flex-col overflow-x-hidden">
+    <div className="min-h-screen-safe flex flex-col overflow-x-hidden">
       {/* 3-Minute Inactivity Warning Toast (last 30 seconds) */}
       {idleWarningSeconds !== null && (
         <div

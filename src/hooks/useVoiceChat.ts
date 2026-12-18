@@ -320,8 +320,12 @@ export function useVoiceChat({
       setError('Host or join an Online Room to use live multiplayer voice chat.');
       return;
     }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setError('Microphone access is not supported in this browser.');
+    if (
+      typeof RTCPeerConnection === 'undefined' ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      setError('Live voice chat is not supported in this browser.');
       return;
     }
 

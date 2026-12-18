@@ -20,6 +20,10 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+button {
+  touch-action: manipulation;
+}
+
 body {
   margin: 0;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
@@ -61,11 +65,27 @@ body {
   background: rgba(212, 175, 55, 0.75);
 }
 
+.min-h-screen-safe {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.max-h-modal-92 {
+  max-height: 92vh;
+  max-height: 92dvh;
+}
+
+.max-h-modal-90 {
+  max-height: 90vh;
+  max-height: 90dvh;
+}
+
 /* ================= GLASS PANELS & BUTTONS ================= */
 .panel-glass {
   background: linear-gradient(155deg, rgba(22, 46, 74, 0.88), rgba(10, 25, 40, 0.94));
   border: 1px solid rgba(212, 175, 55, 0.3);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
 }
 
@@ -141,10 +161,15 @@ body {
   position: relative;
   width: 100%;
   max-width: 720px;
-  aspect-ratio: 1 / 1;
   transform-style: preserve-3d;
   transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
   cursor: grab;
+}
+/* 1:1 square aspect fallback for Android 6 (pre-Chrome 88 lacks aspect-ratio) */
+.board-wrapper::before {
+  content: '';
+  display: block;
+  padding-top: 100%;
 }
 .board-wrapper.dragging {
   cursor: grabbing;
@@ -152,7 +177,11 @@ body {
 }
 
 .board-plinth {
-  position: relative;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   padding: 10px;
@@ -258,6 +287,7 @@ body {
 }
 
 .tile-name {
+  font-size: 8.5px;
   font-size: clamp(6.8px, 1.05vw, 9.5px);
   font-weight: 800;
   line-height: 1.08;
@@ -267,6 +297,7 @@ body {
 }
 
 .tile-price {
+  font-size: 8px;
   font-size: clamp(6.5px, 0.95vw, 8.8px);
   font-weight: 700;
   text-align: center;
@@ -343,7 +374,10 @@ body {
 .mini-plaza::after {
   content: '';
   position: absolute;
-  inset: 3px 2px 4px 2px;
+  top: 3px;
+  right: 2px;
+  bottom: 4px;
+  left: 2px;
   background-image: linear-gradient(rgba(254, 240, 138, 0.75) 2px, transparent 2px);
   background-size: 100% 5px;
 }
@@ -417,7 +451,9 @@ body {
 /* ================= TOKENS ================= */
 .tokens-row {
   position: absolute;
-  inset: auto 2px 2px 2px;
+  right: 2px;
+  bottom: 2px;
+  left: 2px;
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
@@ -477,7 +513,10 @@ body {
 
 .center-pattern {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   opacity: 0.08;
   background-image:
     repeating-linear-gradient(45deg, #d4af37 0, #d4af37 1px, transparent 1px, transparent 18px),
@@ -564,6 +603,7 @@ body {
 }
 
 .pb-safe {
+  padding-bottom: 1rem;
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
@@ -668,8 +708,11 @@ body {
     padding: 4px 2px 10px 2px;
   }
   .board-wrapper {
+    width: 58vh;
+    width: min(100%, 58vh);
     width: min(100%, 58dvh);
-    max-width: 540px;
+    max-width: 100%;
+    max-width: min(100%, 540px);
   }
 }
 
@@ -679,8 +722,11 @@ body {
     padding: 2px 0 8px 0;
   }
   .board-wrapper {
+    width: 54vh;
+    width: min(100%, 54vh);
     width: min(100%, 54dvh);
-    max-width: 440px;
+    max-width: 100%;
+    max-width: min(100%, 440px);
   }
   .board-plinth {
     padding: 4px;
@@ -704,10 +750,12 @@ body {
     border-radius: 3px 3px 1px 1px;
   }
   .tile-name {
+    font-size: 7px;
     font-size: clamp(5.8px, 1.95vw, 8.2px);
     line-height: 1.04;
   }
   .tile-price {
+    font-size: 6.5px;
     font-size: clamp(5.5px, 1.75vw, 7.6px);
   }
   .owner-dot {
@@ -779,5 +827,30 @@ body {
   .board-center {
     padding: 6px 4px;
     border-radius: 9px;
+  }
+}
+
+/* ================= ANDROID 6 / LEGACY MOBILE GPU OPTIMIZATIONS ================= */
+html.legacy-android .panel-glass {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: #0d2234;
+}
+
+html.legacy-android .board-plinth {
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.68);
+}
+
+html.legacy-android .tile:hover {
+  transform: none;
+}
+
+html.legacy-android .structures-wrap {
+  filter: none;
+}
+
+@supports not (translate: 0) {
+  .-translate-x-1\/2 {
+    transform: translateX(-50%);
   }
 }

@@ -291,7 +291,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
       }}
       className="fixed inset-0 z-50 bg-[#050d15]/92 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      <div className="fade-in w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-gradient-to-b from-[#16314f] to-[#0a1c2c] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden">
+      <div className="fade-in w-full max-w-lg max-h-modal-92 flex flex-col rounded-t-3xl sm:rounded-2xl bg-gradient-to-b from-[#16314f] to-[#0a1c2c] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden">
         {/* Mobile bottom-sheet grab handle */}
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#0d2234]">
           <div className="w-10 h-1 rounded-full bg-[#d4af37]/45" />
@@ -998,7 +998,7 @@ export const InvestModal: React.FC<InvestModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="fade-in w-full max-w-lg max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0d2234] border-t-2 sm:border-2 border-[#00e5ff] shadow-2xl overflow-hidden"
+        className="fade-in w-full max-w-lg max-h-modal-90 flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0d2234] border-t-2 sm:border-2 border-[#00e5ff] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#0a2334]">
@@ -1135,7 +1135,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="fade-in w-full max-w-lg max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0d2234] text-[#faf3e3] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden"
+        className="fade-in w-full max-w-lg max-h-modal-90 flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0d2234] text-[#faf3e3] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#1e3a5f]">
@@ -1308,7 +1308,7 @@ export const RulesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       onClick={onClose}
     >
       <div
-        className="fade-in w-full max-w-lg max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0d2234] text-[#faf3e3] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden"
+        className="fade-in w-full max-w-lg max-h-modal-90 flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0d2234] text-[#faf3e3] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#1e3a5f]">

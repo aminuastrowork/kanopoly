@@ -320,7 +320,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="fade-in w-full max-w-xl max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0d2234] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden"
+        className="fade-in w-full max-w-xl max-h-modal-92 flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0d2234] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#1e3a5f]">
