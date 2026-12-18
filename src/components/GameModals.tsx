@@ -1046,9 +1046,15 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       nw: calcNetWorth(player, owners),
       props: Object.values(owners).filter((o) => o.ownerId === player.id).length,
     }))
-    .sort((a, b) => b.nw.total - a.nw.total);
+    .sort((a, b) => {
+      if (a.player.bankrupt !== b.player.bankrupt) return a.player.bankrupt ? 1 : -1;
+      if (b.nw.total !== a.nw.total) return b.nw.total - a.nw.total;
+      return b.nw.cash - a.nw.cash;
+    });
 
-  const medals = ['🥇', '🥈', '🥉', '4'];
+  const sortedHof = [...hallOfFame].sort((a, b) => b.netWorth - a.netWorth);
+
+  const medals = ['👑', '🥈', '🥉', '#4'];
 
   return (
     <div
@@ -1168,21 +1174,25 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             </>
           ) : loadingHof ? (
             <div className="text-center text-xs text-[#a5f3fc] py-8">Loading Hall of Fame...</div>
-          ) : hallOfFame.length === 0 ? (
+          ) : sortedHof.length === 0 ? (
             <div className="text-center text-xs text-[#e7dcc5]/65 py-8">
               Win a match to record the first Sarkin Kasuwa champion in the Hall of Fame.
             </div>
           ) : (
-            hallOfFame.map((item, idx) => {
+            sortedHof.map((item, idx) => {
               const tok = getTokenById(item.tokenId);
               return (
                 <div
                   key={item.id}
-                  className="p-3 rounded-xl bg-[#0b1f31] border border-[#d4af37]/25 flex items-center justify-between gap-2"
+                  className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                    idx === 0
+                      ? 'bg-[#1e3a5f] border-[#d4af37]'
+                      : 'bg-[#0b1f31] border-[#d4af37]/25'
+                  }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="text-sm font-mono-num w-6 text-center text-[#f2d06b] font-bold shrink-0">
-                      #{idx + 1}
+                      {idx === 0 ? '👑' : `#${idx + 1}`}
                     </span>
                     <span
                       className="w-9 h-9 rounded-full flex items-center justify-center text-base border-2 shrink-0"
@@ -1201,6 +1211,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                     </div>
                   </div>
                   <div className="text-right font-mono-num shrink-0">
+                    <div className="text-[10px] font-sans text-[#d4af37]">Net Worth</div>
                     <div className="text-sm font-extrabold text-[#f2d06b]">
                       {fmtShort(item.netWorth)}
                     </div>

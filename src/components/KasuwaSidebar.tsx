@@ -66,112 +66,139 @@ export const KasuwaSidebar: React.FC<KasuwaSidebarProps> = ({
         mobileSection === 'board' ? 'hidden lg:block' : 'block'
       } lg:col-span-4 space-y-3 sm:space-y-4`}
     >
-      {/* Kasuwa Ledger */}
+      {/* Kasuwa Ledger (Live Net-Worth Leaderboard) */}
       <div className={`${showLedgerMobile ? 'block' : 'hidden lg:block'} panel-glass rounded-2xl p-4`}>
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="font-royal text-sm font-bold text-[#f2d06b] tracking-wider">
-            Kasuwa Ledger
+            Kasuwa Leaderboard
           </h2>
           <span className="text-xs text-[#e7dcc5]/70 font-medium whitespace-nowrap">
-            {isOnline && roomCode ? `Online · ${roomCode}` : 'Local Mode'}
+            {isOnline && roomCode ? `Online · ${roomCode}` : 'By Net Worth'}
           </span>
         </div>
 
         <div className="space-y-2.5">
           {players.length === 0 ? (
             <p className="text-xs text-[#e7dcc5]/60 py-2">
-              Launch a match from the lobby to view trader balances.
+              Launch a match from the lobby to view trader rankings.
             </p>
           ) : (
-            players.map((p) => {
-              const nw = calcNetWorth(p, owners);
-              const totalForBar = Math.max(
-                1,
-                Math.max(0, nw.cash) + Math.max(0, nw.propVal) + nw.invVal
-              );
-              const cashPct = (Math.max(0, nw.cash) / totalForBar) * 100;
-              const propPct = (Math.max(0, nw.propVal) / totalForBar) * 100;
-              const invPct = (Math.max(0, nw.invVal) / totalForBar) * 100;
-              const isTurn = Boolean(active && p.id === active.id && !p.bankrupt);
-              const propsCount = Object.values(owners).filter((o) => o.ownerId === p.id).length;
+            [...players]
+              .map((p) => ({
+                player: p,
+                nw: calcNetWorth(p, owners),
+                propsCount: Object.values(owners).filter((o) => o.ownerId === p.id).length,
+              }))
+              .sort((a, b) => {
+                if (a.player.bankrupt !== b.player.bankrupt) {
+                  return a.player.bankrupt ? 1 : -1;
+                }
+                if (b.nw.total !== a.nw.total) return b.nw.total - a.nw.total;
+                return b.nw.cash - a.nw.cash;
+              })
+              .map(({ player: p, nw, propsCount }, rankIdx) => {
+                const totalForBar = Math.max(
+                  1,
+                  Math.max(0, nw.cash) + Math.max(0, nw.propVal) + nw.invVal
+                );
+                const cashPct = (Math.max(0, nw.cash) / totalForBar) * 100;
+                const propPct = (Math.max(0, nw.propVal) / totalForBar) * 100;
+                const invPct = (Math.max(0, nw.invVal) / totalForBar) * 100;
+                const isTurn = Boolean(active && p.id === active.id && !p.bankrupt);
+                const isLeader = rankIdx === 0 && !p.bankrupt;
 
-              return (
-                <div
-                  key={p.id}
-                  className={`p-3 rounded-xl border transition ${
-                    isTurn
-                      ? 'bg-[#1e3a5f]/90 border-[#f2d06b] shadow-lg'
-                      : 'bg-[#07131e]/70 border-white/10'
-                  } ${p.bankrupt ? 'opacity-45 grayscale' : ''}`}
-                >
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-9 h-9 rounded-full flex items-center justify-center text-base border-2 shrink-0 shadow-sm"
-                        style={{
-                          background: p.token.gradient || p.token.color,
-                          borderColor: p.token.ringColor || '#ffffff',
-                        }}
-                      >
-                        {p.token.emoji}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
-                          <span className="truncate">{p.name}</span>
-                          {p.isAI && (
-                            <span className="text-[10px] font-semibold text-[#67e8f9] shrink-0">
-                              AI
-                            </span>
-                          )}
-                          {p.inJail && (
-                            <span className="text-[10px] font-semibold text-[#fca5a5] shrink-0">
-                              Tribunal
-                            </span>
-                          )}
-                          {(p.jailFreeCards || 0) > 0 && (
-                            <span
-                              className="text-[10px] font-semibold text-[#fde68a] shrink-0"
-                              title="Royal Pardon (Get Out of Tribunal Free)"
-                            >
-                              🎟️×{p.jailFreeCards}
-                            </span>
-                          )}
-                          {p.bankrupt && (
-                            <span className="text-[10px] font-semibold text-[#fca5a5] shrink-0">
-                              Out
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-[#e7dcc5]/70 font-mono-num">
-                          {propsCount} hubs · Inv {fmtShort(nw.invVal)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0 font-mono-num">
-                      <div
-                        className={`text-xs font-extrabold ${
-                          p.cash < 0 ? 'text-[#f87171]' : 'text-[#f2d06b]'
-                        }`}
-                      >
-                        {fmtShort(p.cash)}
-                      </div>
-                      <div className="text-[10px] text-[#a5f3fc]">NW {fmtShort(nw.total)}</div>
-                    </div>
-                  </div>
-
-                  {/* Cash / Properties / Investments Net Worth Bar */}
+                return (
                   <div
-                    className="w-full h-1.5 rounded-full bg-black/50 overflow-hidden flex"
-                    title={`Cash ${fmtShort(nw.cash)} · Properties ${fmtShort(nw.propVal)} · Investments ${fmtShort(nw.invVal)}`}
+                    key={p.id}
+                    className={`p-3 rounded-xl border transition ${
+                      isTurn
+                        ? 'bg-[#1e3a5f]/90 border-[#f2d06b] shadow-lg'
+                        : isLeader
+                          ? 'bg-[#132c45]/85 border-[#d4af37]/55'
+                          : 'bg-[#07131e]/70 border-white/10'
+                    } ${p.bankrupt ? 'opacity-45 grayscale' : ''}`}
                   >
-                    <div style={{ width: `${cashPct}%`, background: '#d4af37' }} />
-                    <div style={{ width: `${propPct}%`, background: '#c2593f' }} />
-                    <div style={{ width: `${invPct}%`, background: '#00e5ff' }} />
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-6 text-center text-xs font-mono-num font-extrabold shrink-0 ${
+                            isLeader ? 'text-[#f2d06b]' : 'text-[#e7dcc5]/60'
+                          }`}
+                          title={`Rank #${rankIdx + 1} by Net Worth`}
+                        >
+                          {isLeader ? '👑' : `#${rankIdx + 1}`}
+                        </span>
+                        <span
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-base border-2 shrink-0 shadow-sm"
+                          style={{
+                            background: p.token.gradient || p.token.color,
+                            borderColor: p.token.ringColor || '#ffffff',
+                          }}
+                        >
+                          {p.token.emoji}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                            <span className="truncate">{p.name}</span>
+                            {isTurn && (
+                              <span className="text-[10px] font-bold text-[#f2d06b] shrink-0">
+                                • Turn
+                              </span>
+                            )}
+                            {p.isAI && (
+                              <span className="text-[10px] font-semibold text-[#67e8f9] shrink-0">
+                                AI
+                              </span>
+                            )}
+                            {p.inJail && (
+                              <span className="text-[10px] font-semibold text-[#fca5a5] shrink-0">
+                                Tribunal
+                              </span>
+                            )}
+                            {(p.jailFreeCards || 0) > 0 && (
+                              <span
+                                className="text-[10px] font-semibold text-[#fde68a] shrink-0"
+                                title="Royal Pardon (Get Out of Tribunal Free)"
+                              >
+                                🎟️×{p.jailFreeCards}
+                              </span>
+                            )}
+                            {p.bankrupt && (
+                              <span className="text-[10px] font-semibold text-[#fca5a5] shrink-0">
+                                Out
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#e7dcc5]/70 font-mono-num">
+                            {propsCount} hubs · Cash {fmtShort(p.cash)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 font-mono-num">
+                        <div
+                          className={`text-xs font-extrabold ${
+                            isLeader ? 'text-[#f2d06b]' : 'text-[#a5f3fc]'
+                          }`}
+                        >
+                          {fmtShort(nw.total)}
+                        </div>
+                        <div className="text-[10px] text-[#e7dcc5]/60 font-sans">Net Worth</div>
+                      </div>
+                    </div>
+
+                    {/* Cash / Properties / Investments Net Worth Bar */}
+                    <div
+                      className="w-full h-1.5 rounded-full bg-black/50 overflow-hidden flex"
+                      title={`Cash ${fmtShort(nw.cash)} · Properties ${fmtShort(nw.propVal)} · Investments ${fmtShort(nw.invVal)}`}
+                    >
+                      <div style={{ width: `${cashPct}%`, background: '#d4af37' }} />
+                      <div style={{ width: `${propPct}%`, background: '#c2593f' }} />
+                      <div style={{ width: `${invPct}%`, background: '#00e5ff' }} />
+                    </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })
           )}
         </div>
 
