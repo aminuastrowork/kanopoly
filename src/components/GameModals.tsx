@@ -1,17 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Check } from 'lucide-react';
+import { Check, Link2 } from 'lucide-react';
 import {
   AVATAR_ICONS,
   buildCustomToken,
   calcNetWorth,
   calcRent,
+  canBuildEvenly,
+  canSellEvenly,
   fmt,
   fmtShort,
+  getMortgageValue,
+  getStructureRefund,
   getTokenById,
+  getUnmortgageCost,
   GROUPS,
   hasFullGroup,
+  hasGroupBuildings,
   INVESTMENTS,
+  MATCH_FORMATS,
   SPACES,
   TOKEN_COLOR_THEMES,
 } from '../gameData';
@@ -19,6 +26,7 @@ import type {
   DrawnCardState,
   HallOfFameEntry,
   LocalModeOption,
+  MatchFormat,
   OnlineRoomDoc,
   Player,
   PropertyOwnership,
@@ -160,6 +168,10 @@ interface SetupModalProps {
   onP2ThemeChange: (id: string) => void;
   localMode: LocalModeOption;
   onLocalModeChange: (v: LocalModeOption) => void;
+  matchFormat: MatchFormat;
+  onMatchFormatChange: (v: MatchFormat) => void;
+  initialTab?: 'local' | 'online';
+  invitedRoomCode?: string | null;
   onStartLocal: () => void;
   // Online multiplayer props
   authUser: User | null;
@@ -179,6 +191,8 @@ interface SetupModalProps {
   onStartOnlineMatch: () => void;
   onCopyCode: () => void;
   copiedCode: boolean;
+  onCopyInviteLink: () => void;
+  copiedLink: boolean;
 }
 
 export const SetupModal: React.FC<SetupModalProps> = ({
@@ -199,6 +213,10 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   onP2ThemeChange,
   localMode,
   onLocalModeChange,
+  matchFormat,
+  onMatchFormatChange,
+  initialTab,
+  invitedRoomCode,
   onStartLocal,
   authUser,
   authLoading,
@@ -217,9 +235,17 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   onStartOnlineMatch,
   onCopyCode,
   copiedCode,
+  onCopyInviteLink,
+  copiedLink,
 }) => {
-  const [tab, setTab] = useState<'local' | 'online'>('local');
+  const [tab, setTab] = useState<'local' | 'online'>(initialTab || 'local');
   const [editingHotseatPlayer, setEditingHotseatPlayer] = useState<1 | 2>(1);
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   if (!open) return null;
 
@@ -287,22 +313,41 @@ export const SetupModal: React.FC<SetupModalProps> = ({
 
           {tab === 'local' ? (
             <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#f2d06b] mb-1">Match Mode</label>
-                <select
-                  value={localMode}
-                  onChange={(e) => {
-                    const next = e.target.value as LocalModeOption;
-                    onLocalModeChange(next);
-                    if (next !== '2p') setEditingHotseatPlayer(1);
-                  }}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#07131e] border border-[#d4af37]/40 text-sm text-white focus:outline-none focus:border-[#00e5ff]"
-                >
-                  <option value="1ai">1 vs 1 (AI Trader)</option>
-                  <option value="2ai">1 vs 2 (AI Traders)</option>
-                  <option value="3ai">1 vs 3 (AI Traders)</option>
-                  <option value="2p">2 Players (Local Hotseat)</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#f2d06b] mb-1">Match Mode</label>
+                  <select
+                    value={localMode}
+                    onChange={(e) => {
+                      const next = e.target.value as LocalModeOption;
+                      onLocalModeChange(next);
+                      if (next !== '2p') setEditingHotseatPlayer(1);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#07131e] border border-[#d4af37]/40 text-xs sm:text-sm text-white focus:outline-none focus:border-[#00e5ff]"
+                  >
+                    <option value="1ai">1 vs 1 (AI Trader)</option>
+                    <option value="2ai">1 vs 2 (AI Traders)</option>
+                    <option value="3ai">1 vs 3 (AI Traders)</option>
+                    <option value="2p">2 Players (Hotseat)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#f2d06b] mb-1">
+                    Match Format
+                  </label>
+                  <select
+                    value={matchFormat}
+                    onChange={(e) => onMatchFormatChange(e.target.value as MatchFormat)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#07131e] border border-[#d4af37]/40 text-xs sm:text-sm text-white focus:outline-none focus:border-[#00e5ff]"
+                  >
+                    {MATCH_FORMATS.map((fmtOpt) => (
+                      <option key={fmtOpt.id} value={fmtOpt.id}>
+                        {fmtOpt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {isHotseat && (
@@ -360,9 +405,16 @@ export const SetupModal: React.FC<SetupModalProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
+              {invitedRoomCode && !onlineRoom && (
+                <div className="p-3 rounded-xl bg-[#1e3a5f] border border-[#f2d06b]/60 text-xs text-[#fde68a] font-semibold">
+                  You were invited to Room <span className="font-mono-num">{invitedRoomCode}</span>!
+                  Sign in with Google and tap Join below.
+                </div>
+              )}
+
               <div className="p-3 rounded-xl bg-[#0e7490]/20 border border-[#00e5ff]/35 text-xs text-[#cffafe] leading-relaxed">
-                Create a 4-character Room Code or join a friend&apos;s room to sync turns, 3D dice,
-                custom board tokens, and investments live across devices.
+                Create a 4-character Room Code or share an invite link to sync turns, 3D dice,
+                custom board tokens, trades, and investments live across devices.
               </div>
 
               {!authUser ? (
@@ -397,18 +449,36 @@ export const SetupModal: React.FC<SetupModalProps> = ({
 
                   {!onlineRoom ? (
                     <>
-                      <div>
-                        <label className="block text-xs font-semibold text-[#f2d06b] mb-1">
-                          Trader Name
-                        </label>
-                        <input
-                          type="text"
-                          value={onlinePlayerName}
-                          onChange={(e) => onOnlinePlayerNameChange(e.target.value)}
-                          maxLength={16}
-                          placeholder="Kano Trader"
-                          className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#07131e] border border-[#00e5ff]/40 text-sm text-white focus:outline-none focus:border-[#00e5ff]"
-                        />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#f2d06b] mb-1">
+                            Trader Name
+                          </label>
+                          <input
+                            type="text"
+                            value={onlinePlayerName}
+                            onChange={(e) => onOnlinePlayerNameChange(e.target.value)}
+                            maxLength={16}
+                            placeholder="Kano Trader"
+                            className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#07131e] border border-[#00e5ff]/40 text-sm text-white focus:outline-none focus:border-[#00e5ff]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#f2d06b] mb-1">
+                            Match Format
+                          </label>
+                          <select
+                            value={matchFormat}
+                            onChange={(e) => onMatchFormatChange(e.target.value as MatchFormat)}
+                            className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#07131e] border border-[#00e5ff]/40 text-xs sm:text-sm text-white focus:outline-none focus:border-[#00e5ff]"
+                          >
+                            {MATCH_FORMATS.map((fmtOpt) => (
+                              <option key={fmtOpt.id} value={fmtOpt.id}>
+                                {fmtOpt.short}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
 
                       <TokenCustomizer
@@ -450,18 +520,28 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                     </>
                   ) : (
                     <div className="p-3.5 rounded-xl bg-[#07131e] border border-[#d4af37]/40 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-[#e7dcc5]/70">Room Code</span>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-num text-base font-extrabold text-[#00e5ff] tracking-widest">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div>
+                          <span className="text-[11px] text-[#e7dcc5]/70 block">Room Code</span>
+                          <span className="font-mono-num text-lg font-extrabold text-[#00e5ff] tracking-widest">
                             {onlineRoom.roomCode}
                           </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={onCopyCode}
-                            className="min-h-[36px] px-3 rounded-lg bg-[#1e3a5f] text-xs font-semibold text-[#f2d06b] border border-[#d4af37]/40 hover:border-[#f2d06b] cursor-pointer"
+                            className="min-h-[38px] px-3 rounded-lg bg-[#1e3a5f] text-xs font-semibold text-[#f2d06b] border border-[#d4af37]/40 hover:border-[#f2d06b] cursor-pointer"
                           >
-                            {copiedCode ? 'Copied' : 'Copy'}
+                            {copiedCode ? 'Copied' : 'Copy Code'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={onCopyInviteLink}
+                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg bg-[#0e7490]/40 text-xs font-semibold text-[#a5f3fc] border border-[#00e5ff]/50 hover:bg-[#0e7490]/65 cursor-pointer"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>{copiedLink ? 'Link Copied' : 'Invite Link'}</span>
                           </button>
                         </div>
                       </div>
@@ -539,7 +619,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   );
 };
 
-/* ==================== TILE INSPECT / BUY MODAL ==================== */
+/* ==================== TILE INSPECT / BUY / MANAGE MODAL ==================== */
 interface TileModalProps {
   spaceId: number | null;
   justLanded: boolean;
@@ -549,8 +629,12 @@ interface TileModalProps {
   isMyTurn: boolean;
   onClose: () => void;
   onBuy: (spaceId: number, onBashi: boolean) => void;
+  onStartAuction: (spaceId: number) => void;
   onSettleBashi: (spaceId: number) => void;
   onUpgrade: (spaceId: number) => void;
+  onDowngrade: (spaceId: number) => void;
+  onMortgage: (spaceId: number) => void;
+  onUnmortgage: (spaceId: number) => void;
 }
 
 export const TileModal: React.FC<TileModalProps> = ({
@@ -562,8 +646,12 @@ export const TileModal: React.FC<TileModalProps> = ({
   isMyTurn,
   onClose,
   onBuy,
+  onStartAuction,
   onSettleBashi,
   onUpgrade,
+  onDowngrade,
+  onMortgage,
+  onUnmortgage,
 }) => {
   if (spaceId === null) return null;
   const sp = SPACES[spaceId];
@@ -577,6 +665,12 @@ export const TileModal: React.FC<TileModalProps> = ({
   );
   const grp = sp.group ? GROUPS[sp.group] : null;
   const fullGroup = activePlayer && sp.group ? hasFullGroup(activePlayer.id, sp.group, owners) : false;
+  const buildEvenOk = activePlayer ? canBuildEvenly(spaceId, activePlayer.id, owners) : false;
+  const sellEvenOk = activePlayer ? canSellEvenly(spaceId, activePlayer.id, owners) : false;
+  const groupHasBuildings = hasGroupBuildings(sp.group, owners);
+  const mortVal = getMortgageValue(sp);
+  const unmortCost = getUnmortgageCost(sp);
+  const sellRefund = getStructureRefund(sp);
 
   return (
     <div
@@ -640,31 +734,45 @@ export const TileModal: React.FC<TileModalProps> = ({
                     (Bashi debt: {fmt(info.debt)})
                   </span>
                 )}
+                {info?.mortgaged && (
+                  <span className="text-[#fde68a] ml-1.5 font-semibold">
+                    (Mortgaged · ₦0 rent)
+                  </span>
+                )}
               </div>
 
               {!info && justLanded && activePlayer && !activePlayer.isAI && isMyTurn && (
-                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onBuy(sp.id, false)}
+                      disabled={activePlayer.cash < sp.price}
+                      className="btn-gold min-h-[46px] rounded-xl text-xs cursor-pointer"
+                    >
+                      Buy {fmtShort(sp.price)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onBuy(sp.id, true)}
+                      disabled={activePlayer.cash < Math.round(sp.price * 0.5)}
+                      className="btn-cyan min-h-[46px] rounded-xl text-xs cursor-pointer"
+                    >
+                      Bashi {fmtShort(sp.price * 0.5)}
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => onBuy(sp.id, false)}
-                    disabled={activePlayer.cash < sp.price}
-                    className="btn-gold min-h-[46px] rounded-xl text-xs cursor-pointer"
+                    onClick={() => onStartAuction(sp.id)}
+                    className="w-full min-h-[42px] rounded-xl text-xs font-bold bg-[#1e3a5f] border border-[#d4af37]/45 text-[#f2d06b] hover:border-[#f2d06b] transition cursor-pointer"
                   >
-                    Buy {fmtShort(sp.price)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onBuy(sp.id, true)}
-                    disabled={activePlayer.cash < Math.round(sp.price * 0.5)}
-                    className="btn-cyan min-h-[46px] rounded-xl text-xs cursor-pointer"
-                  >
-                    Bashi {fmtShort(sp.price * 0.5)}
+                    Pass &amp; Send to Auction (Opens at {fmtShort(Math.round(sp.price * 0.5))})
                   </button>
                 </div>
               )}
 
               {isMine && info && (
-                <div className="pt-1">
+                <div className="pt-1 space-y-2">
                   {info.bashi ? (
                     <button
                       type="button"
@@ -674,21 +782,61 @@ export const TileModal: React.FC<TileModalProps> = ({
                     >
                       Settle Bashi ({fmtShort(info.debt)})
                     </button>
-                  ) : info.level < 3 ? (
+                  ) : info.mortgaged ? (
                     <button
                       type="button"
-                      onClick={() => onUpgrade(sp.id)}
-                      disabled={!fullGroup || activePlayer.cash < sp.buildCost}
-                      className="btn-cyan w-full min-h-[46px] rounded-xl text-xs cursor-pointer"
+                      onClick={() => onUnmortgage(sp.id)}
+                      disabled={activePlayer.cash < unmortCost}
+                      className="btn-gold w-full min-h-[46px] rounded-xl text-xs cursor-pointer"
                     >
-                      {fullGroup
-                        ? `Build Upgrade (${fmtShort(sp.buildCost)})`
-                        : 'Own full sector to build'}
+                      Redeem Mortgage ({fmtShort(unmortCost)} incl. 10%)
                     </button>
                   ) : (
-                    <div className="text-center text-xs text-[#10b981] font-semibold">
-                      Fully developed landmark
-                    </div>
+                    <>
+                      {info.level < 3 ? (
+                        <button
+                          type="button"
+                          onClick={() => onUpgrade(sp.id)}
+                          disabled={!buildEvenOk || activePlayer.cash < sp.buildCost}
+                          className="btn-cyan w-full min-h-[44px] rounded-xl text-xs cursor-pointer"
+                        >
+                          {!fullGroup
+                            ? 'Own full sector to build'
+                            : !buildEvenOk
+                              ? 'Build evenly across sector first'
+                              : `Build Upgrade (${fmtShort(sp.buildCost)})`}
+                        </button>
+                      ) : (
+                        <div className="text-center text-xs text-[#10b981] font-semibold">
+                          Fully developed landmark
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        {info.level > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onDowngrade(sp.id)}
+                            disabled={!sellEvenOk}
+                            className="min-h-[42px] rounded-xl text-xs font-bold bg-[#1e3a5f] border border-[#d4af37]/40 text-[#fde68a] disabled:opacity-35 cursor-pointer"
+                          >
+                            Sell Level (+{fmtShort(sellRefund)})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onMortgage(sp.id)}
+                          disabled={groupHasBuildings}
+                          className={`${
+                            info.level > 0 ? '' : 'col-span-2'
+                          } min-h-[42px] rounded-xl text-xs font-bold bg-[#132940] border border-white/20 text-[#fca5a5] hover:border-[#fca5a5] disabled:opacity-35 cursor-pointer`}
+                        >
+                          {groupHasBuildings
+                            ? 'Sell sector builds to mortgage'
+                            : `Mortgage (+${fmtShort(mortVal)})`}
+                        </button>
+                      </div>
+                    </>
                   )}
                 </div>
               )}
@@ -1086,23 +1234,26 @@ export const RulesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
             live investment dividends.
           </p>
           <p>
-            <strong className="text-[#f2d06b]">Bashi Credit:</strong> Acquire properties at 50% down.
-            Rent collection is frozen until your Bashi debt is settled.
+            <strong className="text-[#f2d06b]">Doubles &amp; Tribunal:</strong> Rolling doubles
+            grants an extra roll! Rolling 3 consecutive doubles sends you to the Kasuwa Tribunal.
+            Escape via doubles, paying ₦100k, or using a <em>Royal Pardon Pass</em>.
           </p>
           <p>
-            <strong className="text-[#f2d06b]">Structures:</strong> Own a full color sector to build
-            terracotta <em>Shagos</em>, gold-trimmed <em>Plazas</em>, glowing <em>Tech Nodes</em>, and
-            the <em>Enovatelab Campus</em> skyscraper.
+            <strong className="text-[#f2d06b]">Monopolies, Even Building &amp; Mortgages:</strong>{' '}
+            Owning a complete sector doubles base rent and unlocks even-built Shagos &amp; Plazas.
+            Sell structures at 50% or mortgage unimproved hubs for 50% cash (redeem at 55%) to avoid
+            bankruptcy.
           </p>
           <p>
-            <strong className="text-[#f2d06b]">Invest Exchange:</strong> Stake Naira in{' '}
-            <em>Enovatelab Venture Pool</em>, <em>Dawanau Grain Futures</em>,{' '}
-            <em>Kano Startup Seed Pool</em>, or <em>KEDCO Solar Bonds</em>.
+            <strong className="text-[#f2d06b]">Negotiation &amp; Auctions:</strong> Pass on any
+            unowned property to launch a live <em>Kasuwa Auction</em>. Use the{' '}
+            <em>Negotiation Desk</em> to propose multi-round counter-offers with properties, Naira,
+            and Royal Pardon Passes.
           </p>
           <p>
-            <strong className="text-[#f2d06b]">Custom Tokens &amp; 3D Camera:</strong> Customize your
-            avatar icon and token color theme in the Lobby. Drag the board surface to orbit in 3D,
-            or switch between 3D and 2D view anytime.
+            <strong className="text-[#f2d06b]">Invest Exchange &amp; Bashi:</strong> Acquire hubs at
+            50% down on Bashi credit (rent frozen until settled), or stake Naira in live Kano
+            venture pools for GO dividends.
           </p>
         </div>
       </div>
@@ -1164,24 +1315,42 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 /* ==================== VICTORY MODAL ==================== */
 interface VictoryModalProps {
   winnerText: string | null;
+  isOnline: boolean;
+  onQuickRematch: () => void;
   onPlayAgain: () => void;
 }
 
-export const VictoryModal: React.FC<VictoryModalProps> = ({ winnerText, onPlayAgain }) => {
+export const VictoryModal: React.FC<VictoryModalProps> = ({
+  winnerText,
+  isOnline,
+  onQuickRematch,
+  onPlayAgain,
+}) => {
   if (!winnerText) return null;
   return (
     <div className="fixed inset-0 z-50 bg-[#050d15]/90 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="fade-in w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-gradient-to-b from-[#1e3a5f] to-[#0f2537] border-t-2 sm:border-2 border-[#d4af37] p-6 pb-safe text-center shadow-2xl">
-        <div className="text-5xl mb-2">👑</div>
-        <h2 className="font-royal text-2xl font-extrabold text-[#f2d06b] mb-2">SARKIN KASUWA!</h2>
-        <p className="text-sm text-[#e7dcc5] mb-5 leading-relaxed">{winnerText}</p>
-        <button
-          type="button"
-          onClick={onPlayAgain}
-          className="btn-gold w-full sm:w-auto px-8 min-h-[46px] rounded-xl text-sm tracking-wide cursor-pointer"
-        >
-          Play Again
-        </button>
+      <div className="fade-in w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-gradient-to-b from-[#1e3a5f] to-[#0f2537] border-t-2 sm:border-2 border-[#d4af37] p-6 pb-safe text-center shadow-2xl space-y-4">
+        <div className="text-5xl">👑</div>
+        <div>
+          <h2 className="font-royal text-2xl font-extrabold text-[#f2d06b] mb-2">SARKIN KASUWA!</h2>
+          <p className="text-sm text-[#e7dcc5] leading-relaxed">{winnerText}</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={onQuickRematch}
+            className="btn-gold min-h-[46px] rounded-xl text-xs sm:text-sm tracking-wide cursor-pointer"
+          >
+            {isOnline ? 'Host Rematch Room' : 'Quick Rematch'}
+          </button>
+          <button
+            type="button"
+            onClick={onPlayAgain}
+            className="min-h-[46px] rounded-xl text-xs sm:text-sm font-bold bg-[#132940] border border-[#d4af37]/45 text-[#f2d06b] hover:border-[#f2d06b] transition cursor-pointer"
+          >
+            Back to Lobby
+          </button>
+        </div>
       </div>
     </div>
   );

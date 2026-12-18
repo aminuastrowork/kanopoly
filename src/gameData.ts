@@ -10,6 +10,7 @@ import type {
   PropertyOwnership,
   TokenColorTheme,
   TokenDef,
+  TradeOffer,
 } from './types';
 
 export const AVATAR_ICONS: AvatarIconOption[] = [
@@ -229,6 +230,20 @@ export const SARKIN_CARDS: MarketCard[] = [
     cash: 150000,
   },
   {
+    title: 'Advance to Sabon Zongo (GO)',
+    body: 'Express convoy straight to Sabon Zongo! Collect ₦200,000 salary.',
+    emoji: '🚩',
+    cash: 0,
+    moveToSpaceId: 0,
+  },
+  {
+    title: 'Royal Pardon Pass',
+    body: 'Emir’s Council grants you a Get Out of Tribunal Free pass. Keep or trade it!',
+    emoji: '🎟️',
+    cash: 0,
+    grantsJailFree: true,
+  },
+  {
     title: 'Durbar Festival Boom',
     body: 'Tourists flood Gidan Rumfa & Kantin Kwari. Collect ₦120,000.',
     emoji: '🐎',
@@ -248,6 +263,14 @@ export const SARKIN_CARDS: MarketCard[] = [
     cash: 180000,
   },
   {
+    title: 'Market Stall Inspection',
+    body: 'Renovation levy across your portfolio: Pay ₦35,000 per Shago/Plaza level you own.',
+    emoji: '🏗️',
+    cash: 0,
+    perStructureFee: 35000,
+    toPot: true,
+  },
+  {
     title: 'Flash Rainstorm Delay',
     body: 'Market stalls need quick repairs. Pay ₦60,000 to the Durbar Pot.',
     emoji: '🌧️',
@@ -264,6 +287,13 @@ export const AMANA_CARDS: MarketCard[] = [
     cash: 110000,
   },
   {
+    title: 'Amana Pardon Seal',
+    body: 'Keep this Get Out of Tribunal Free pass — use it anytime or trade it at the Desk.',
+    emoji: '🎟️',
+    cash: 0,
+    grantsJailFree: true,
+  },
+  {
     title: 'Community Zakat Levy',
     body: 'Contribute ₦70,000 toward the Durbar Pot for community support.',
     emoji: '🤲',
@@ -277,10 +307,24 @@ export const AMANA_CARDS: MarketCard[] = [
     cash: 130000,
   },
   {
+    title: 'Advance to Enovatelab Ltd',
+    body: 'VIP invitation to the flagship innovation campus on Zoo Road!',
+    emoji: '💻',
+    cash: 0,
+    moveToSpaceId: 22,
+  },
+  {
     title: 'Kofar Mata Heritage Prize',
     body: 'Traditional crafts draw international buyers. Collect ₦90,000.',
     emoji: '🏺',
     cash: 90000,
+  },
+  {
+    title: 'Emergency Tribunal Audit',
+    body: 'Report directly to the Kasuwa Tribunal! Do not pass GO.',
+    emoji: '⚖️',
+    cash: 0,
+    goToJail: true,
   },
 ];
 
@@ -288,6 +332,220 @@ export const STARTING_CASH = 1500000;
 export const GO_SALARY = 200000;
 export const TRIBUNAL_FINE = 100000;
 export const MAX_HISTORY = 12;
+export const QUICK_MATCH_TURNS = 15;
+export const WEALTH_GOAL = 4000000;
+export const JAIL_FREE_CARD_VALUE = 100000;
+
+export const MATCH_FORMATS: { id: 'classic' | 'quick15' | 'wealth4m'; label: string; short: string }[] = [
+  { id: 'classic', label: 'Classic (Last Trader Standing)', short: 'Classic' },
+  { id: 'quick15', label: 'Quick Match (15 Rounds)', short: '15 Rounds' },
+  { id: 'wealth4m', label: 'Wealth Race (₦4.0M Goal)', short: '₦4.0M Goal' },
+];
+
+export const HAGGLE_PRESETS = [
+  'Fair Kasuwa swap — let’s both complete our sectors!',
+  'I added Naira sweetener — shake on it?',
+  'Help me build this district and we both win.',
+  'Best and final offer from my trading desk!',
+];
+
+export function getMortgageValue(sp: BoardSpace): number {
+  return Math.round((sp.price || 0) * 0.5);
+}
+
+export function getUnmortgageCost(sp: BoardSpace): number {
+  return Math.round((sp.price || 0) * 0.55); // 50% principal + 10% bank interest
+}
+
+export function getStructureRefund(sp: BoardSpace): number {
+  return Math.round((sp.buildCost || 0) * 0.5);
+}
+
+export function hasGroupBuildings(
+  groupKey: GroupKey | undefined,
+  owners: Record<number, PropertyOwnership>
+): boolean {
+  if (!groupKey) return false;
+  return SPACES.filter((s) => s.group === groupKey).some((s) => (owners[s.id]?.level || 0) > 0);
+}
+
+export function canBuildEvenly(
+  spaceId: number,
+  playerId: number,
+  owners: Record<number, PropertyOwnership>
+): boolean {
+  const sp = SPACES[spaceId];
+  const info = owners[spaceId];
+  if (!sp?.group || !info || info.ownerId !== playerId || info.level >= 3 || info.bashi || info.mortgaged) {
+    return false;
+  }
+  const peers = SPACES.filter((s) => s.group === sp.group);
+  if (!peers.every((s) => owners[s.id]?.ownerId === playerId && !owners[s.id]?.mortgaged && !owners[s.id]?.bashi)) {
+    return false;
+  }
+  const minLevel = Math.min(...peers.map((s) => owners[s.id]?.level || 0));
+  return info.level <= minLevel;
+}
+
+export function canSellEvenly(
+  spaceId: number,
+  playerId: number,
+  owners: Record<number, PropertyOwnership>
+): boolean {
+  const sp = SPACES[spaceId];
+  const info = owners[spaceId];
+  if (!sp?.group || !info || info.ownerId !== playerId || info.level <= 0) {
+    return false;
+  }
+  const peers = SPACES.filter((s) => s.group === sp.group && owners[s.id]?.ownerId === playerId);
+  const maxLevel = Math.max(...peers.map((s) => owners[s.id]?.level || 0));
+  return info.level >= maxLevel;
+}
+
+export function evaluateAiAuctionMaxBid(
+  ai: Player,
+  spaceId: number,
+  owners: Record<number, PropertyOwnership>
+): number {
+  const sp = SPACES[spaceId];
+  if (!sp || !sp.price) return 0;
+  const reserve = 140000;
+  const spendable = Math.max(0, ai.cash - reserve);
+  if (spendable < 40000) return 0;
+
+  const groupPeers = SPACES.filter((s) => s.group && s.group === sp.group && s.id !== sp.id);
+  const ownedPeers = groupPeers.filter((s) => owners[s.id]?.ownerId === ai.id).length;
+  const synergyMult = ownedPeers > 0 ? 1.28 : sp.flagship ? 1.18 : 0.94;
+  const targetMax = Math.round(sp.price * synergyMult);
+  return Math.min(spendable, targetMax);
+}
+
+export interface AiTradeDecision {
+  status: 'accept' | 'counter' | 'reject';
+  reason: string;
+  counterOffer?: TradeOffer;
+}
+
+export function evaluateAiTrade(
+  offer: TradeOffer,
+  players: Player[],
+  owners: Record<number, PropertyOwnership>
+): AiTradeDecision {
+  const ai = players.find((p) => p.id === offer.toId);
+  const sender = players.find((p) => p.id === offer.fromId);
+  if (!ai || !sender) return { status: 'reject', reason: 'Trader not available.' };
+
+  const round = offer.round || 1;
+  const offerPardons = offer.offerJailFree || 0;
+  const requestPardons = offer.requestJailFree || 0;
+
+  const propWorthForAi = (sid: number, isReceiving: boolean) => {
+    const sp = SPACES[sid];
+    const info = owners[sid];
+    if (!sp || !sp.price) return 0;
+    const base =
+      (info?.mortgaged ? Math.round(sp.price * 0.5) : sp.price) +
+      (info?.level || 0) * (sp.buildCost || 0) -
+      (info?.debt || 0);
+    const groupPeers = SPACES.filter((s) => s.group && s.group === sp.group && s.id !== sid);
+    const aiOwnedPeers = groupPeers.filter((s) => owners[s.id]?.ownerId === ai.id).length;
+    const senderOwnedPeers = groupPeers.filter((s) => owners[s.id]?.ownerId === sender.id).length;
+    if (isReceiving && aiOwnedPeers > 0) return Math.round(base * 1.3);
+    if (!isReceiving && aiOwnedPeers > 0) return Math.round(base * 1.38);
+    if (!isReceiving && senderOwnedPeers > 0) return Math.round(base * 1.2);
+    return base;
+  };
+
+  const incomingValue =
+    offer.offerCash +
+    offerPardons * JAIL_FREE_CARD_VALUE +
+    offer.offerPropIds.reduce((acc, id) => acc + propWorthForAi(id, true), 0);
+  const outgoingValue =
+    offer.requestCash +
+    requestPardons * JAIL_FREE_CARD_VALUE +
+    offer.requestPropIds.reduce((acc, id) => acc + propWorthForAi(id, false), 0);
+
+  if (offer.requestCash > Math.max(0, ai.cash - 100000)) {
+    // AI can counter with lower cash payout if the core property deal is fair
+    const maxAiCash = Math.max(0, Math.floor((ai.cash - 120000) / 20000) * 20000);
+    if (round < 4 && incomingValue >= outgoingValue * 0.7 && (offer.requestPropIds.length > 0 || maxAiCash > 0)) {
+      return {
+        status: 'counter',
+        reason: `${ai.name} countered to protect cash reserves.`,
+        counterOffer: {
+          fromId: ai.id,
+          toId: sender.id,
+          offerPropIds: [...offer.requestPropIds],
+          requestPropIds: [...offer.offerPropIds],
+          offerCash: maxAiCash,
+          requestCash: offer.offerCash,
+          offerJailFree: requestPardons,
+          requestJailFree: offerPardons,
+          round: round + 1,
+          note: `Haba! I need cash liquidity — best I can put in is ${fmtShort(maxAiCash)}. Deal?`,
+        },
+      };
+    }
+    return { status: 'reject', reason: `${ai.name} needs to protect cash reserves.` };
+  }
+
+  // Slight haggling soften on later rounds
+  const requiredRatio = round >= 3 ? 0.98 : 1.04;
+  if (incomingValue >= Math.round(outgoingValue * requiredRatio) && incomingValue > 0) {
+    return { status: 'accept', reason: `${ai.name} shook hands on the Kasuwa deal!` };
+  }
+
+  const gap = Math.max(20000, Math.ceil((outgoingValue * requiredRatio - incomingValue) / 20000) * 20000);
+
+  // If reasonably close (at least 55% of asked value) and under 4 rounds, AI makes an active counter-offer!
+  if (round < 4 && outgoingValue > 0 && incomingValue >= outgoingValue * 0.55) {
+    const requestedCashCounter = Math.min(sender.cash, offer.offerCash + gap);
+    if (requestedCashCounter > offer.offerCash) {
+      const added = requestedCashCounter - offer.offerCash;
+      return {
+        status: 'counter',
+        reason: `${ai.name} sent a Round ${round + 1} counter-offer.`,
+        counterOffer: {
+          fromId: ai.id,
+          toId: sender.id,
+          offerPropIds: [...offer.requestPropIds],
+          requestPropIds: [...offer.offerPropIds],
+          offerCash: offer.requestCash,
+          requestCash: requestedCashCounter,
+          offerJailFree: requestPardons,
+          requestJailFree: offerPardons,
+          round: round + 1,
+          note: `Haba friend! Sweeten your side by ${fmtShort(added)} and we close this deal right now.`,
+        },
+      };
+    }
+    // Or reduce AI's cash contribution if sender asked AI for cash
+    if (offer.requestCash >= 40000) {
+      const reducedAiCash = Math.max(0, offer.requestCash - gap);
+      return {
+        status: 'counter',
+        reason: `${ai.name} sent a Round ${round + 1} counter-offer.`,
+        counterOffer: {
+          fromId: ai.id,
+          toId: sender.id,
+          offerPropIds: [...offer.requestPropIds],
+          requestPropIds: [...offer.offerPropIds],
+          offerCash: reducedAiCash,
+          requestCash: offer.offerCash,
+          offerJailFree: requestPardons,
+          requestJailFree: offerPardons,
+          round: round + 1,
+          note: `Let’s meet halfway — I’ll include ${fmtShort(reducedAiCash)} cash instead.`,
+        },
+      };
+    }
+  }
+
+  return {
+    status: 'reject',
+    reason: `${ai.name} walked away — wanted about ${fmtShort(gap)} more value.`,
+  };
+}
 
 export function fmt(n: number): string {
   return '₦' + Math.round(n).toLocaleString();
@@ -308,7 +566,8 @@ export function calcNetWorth(
     if (info.ownerId === p.id) {
       const sp = SPACES[Number(sidStr)];
       if (sp) {
-        propVal += (sp.price || 0) + (info.level || 0) * (sp.buildCost || 0) - (info.debt || 0);
+        const baseProp = info.mortgaged ? Math.round((sp.price || 0) * 0.5) : sp.price || 0;
+        propVal += baseProp + (info.level || 0) * (sp.buildCost || 0) - (info.debt || 0);
       }
     }
   }
@@ -326,7 +585,10 @@ export function hasFullGroup(
 ): boolean {
   if (!groupKey) return false;
   const groupSpaces = SPACES.filter((s) => s.group === groupKey);
-  return groupSpaces.length > 0 && groupSpaces.every((s) => owners[s.id]?.ownerId === playerId);
+  return (
+    groupSpaces.length > 0 &&
+    groupSpaces.every((s) => owners[s.id]?.ownerId === playerId && !owners[s.id]?.mortgaged)
+  );
 }
 
 export function calcRent(
@@ -334,9 +596,14 @@ export function calcRent(
   info: PropertyOwnership,
   owners: Record<number, PropertyOwnership>
 ): number {
-  const mult = [1, 1.8, 2.7, 4.0][info.level || 0] || 1;
+  if (info.mortgaged || info.bashi) return 0;
   const ownsAll = hasFullGroup(info.ownerId, sp.group, owners);
-  return Math.round((sp.rent || 0) * mult * (ownsAll ? 1.25 : 1));
+  if ((info.level || 0) === 0) {
+    // Classic Monopoly rule: owning a full color monopoly doubles base rent!
+    return Math.round((sp.rent || 0) * (ownsAll ? 2 : 1));
+  }
+  const mult = [1, 2.5, 4.2, 6.2][info.level || 0] || 1;
+  return Math.round((sp.rent || 0) * mult);
 }
 
 export function genRoomCode(): string {

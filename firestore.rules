@@ -34,13 +34,13 @@ service cloud.firestore {
     // ==================== ROOM VALIDATION BLUEPRINT ====================
     function isValidRoom(data, roomCode) {
       return data.keys().hasAll([
-          'roomCode', 'hostUid', 'memberUids', 'status', 'players', 'owners',
-          'durbarPot', 'currentPlayerIdx', 'hasRolled', 'lastDice', 'logs',
+          'roomCode', 'hostUid', 'memberUids', 'status', 'matchFormat', 'turnCount', 'pendingTrade',
+          'players', 'owners', 'durbarPot', 'currentPlayerIdx', 'hasRolled', 'lastDice', 'logs',
           'winnerName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'roomCode', 'hostUid', 'memberUids', 'status', 'players', 'owners',
-          'durbarPot', 'currentPlayerIdx', 'hasRolled', 'lastDice', 'logs',
+          'roomCode', 'hostUid', 'memberUids', 'status', 'matchFormat', 'turnCount', 'pendingTrade',
+          'players', 'owners', 'durbarPot', 'currentPlayerIdx', 'hasRolled', 'lastDice', 'logs',
           'winnerName', 'createdAt', 'updatedAt'
         ])
         && isValidRoomCode(data.roomCode)
@@ -53,6 +53,13 @@ service cloud.firestore {
         && data.hostUid in data.memberUids
         && data.status is string
         && data.status in ['lobby', 'playing', 'finished']
+        && data.matchFormat is string
+        && data.matchFormat in ['classic', 'quick15', 'wealth4m']
+        && data.turnCount is int
+        && data.turnCount >= 0
+        && data.turnCount <= 1000
+        && data.pendingTrade is map
+        && data.pendingTrade.size() <= 12
         && data.players is list
         && data.players.size() >= 1
         && data.players.size() <= 4
@@ -108,7 +115,7 @@ service cloud.firestore {
         && request.auth.uid in existing().memberUids
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'players', 'owners', 'durbarPot', 'currentPlayerIdx',
+          'players', 'owners', 'durbarPot', 'currentPlayerIdx', 'turnCount', 'pendingTrade',
           'hasRolled', 'lastDice', 'logs', 'status', 'winnerName', 'updatedAt'
         ]);
     }

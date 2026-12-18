@@ -28,6 +28,19 @@
           "enum": ["lobby", "playing", "finished"],
           "description": "Current lifecycle status of the room."
         },
+        "matchFormat": {
+          "type": "string",
+          "enum": ["classic", "quick15", "wealth4m"],
+          "description": "Selected match pacing rule (classic elimination, 15-turn quick match, or 4M wealth race)."
+        },
+        "turnCount": {
+          "type": "number",
+          "description": "Total completed turns in the room match."
+        },
+        "pendingTrade": {
+          "type": "object",
+          "description": "Optional active player-to-player trade offer map (empty map when none pending)."
+        },
         "players": {
           "type": "array",
           "description": "Bounded list (1-4) of player state objects."
@@ -77,6 +90,9 @@
         "hostUid",
         "memberUids",
         "status",
+        "matchFormat",
+        "turnCount",
+        "pendingTrade",
         "players",
         "owners",
         "durbarPot",

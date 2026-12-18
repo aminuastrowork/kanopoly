@@ -122,6 +122,7 @@ function sanitizeOwners(owners: Record<number, PropertyOwnership>): Record<strin
       level: Math.max(0, Math.min(3, Math.trunc(v.level || 0))),
       bashi: Boolean(v.bashi),
       debt: Math.max(0, Math.round(v.debt || 0)),
+      mortgaged: Boolean(v.mortgaged),
     };
   }
   return out;
@@ -139,7 +140,8 @@ function sanitizeLogs(logs: LogEntry[]): LogEntry[] {
 export async function createFirestoreRoom(
   code: string,
   hostUser: User,
-  hostPlayer: Player
+  hostPlayer: Player,
+  matchFormat: 'classic' | 'quick15' | 'wealth4m' = 'classic'
 ): Promise<void> {
   const normalizedCode = code.trim().toUpperCase();
   if (!ROOM_CODE_PATTERN.test(normalizedCode)) {
@@ -152,6 +154,9 @@ export async function createFirestoreRoom(
     hostUid: hostUser.uid,
     memberUids: [hostUser.uid],
     status: 'lobby' as const,
+    matchFormat,
+    turnCount: 0,
+    pendingTrade: {},
     players: [{ ...hostPlayer, uid: hostUser.uid }],
     owners: {},
     durbarPot: 0,
@@ -290,6 +295,8 @@ export async function pushFirestoreRoomState(
     owners: Record<number, PropertyOwnership>;
     durbarPot: number;
     currentPlayerIdx: number;
+    turnCount: number;
+    pendingTrade?: Record<string, unknown>;
     hasRolled: boolean;
     lastDice: [number, number];
     logs: LogEntry[];
@@ -311,6 +318,8 @@ export async function pushFirestoreRoomState(
       owners: sanitizeOwners(state.owners),
       durbarPot: Math.max(0, Math.min(100000000, Math.round(state.durbarPot))),
       currentPlayerIdx: safeIdx,
+      turnCount: Math.max(0, Math.min(1000, Math.trunc(state.turnCount || 0))),
+      pendingTrade: state.pendingTrade || {},
       hasRolled: Boolean(state.hasRolled),
       lastDice: [d1, d2],
       logs: sanitizeLogs(state.logs),

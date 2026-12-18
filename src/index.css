@@ -567,50 +567,148 @@ body {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
+/* ================= FLOATING NAIRA POPUPS ================= */
+.floating-naira {
+  position: absolute;
+  left: 50%;
+  top: -8px;
+  transform: translateX(-50%) translateZ(28px);
+  pointer-events: none;
+  z-index: 40;
+  white-space: nowrap;
+  font-weight: 900;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.65);
+  animation: floatCashUp 1.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.floating-naira-center {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  transform: translateX(-50%) translateZ(34px);
+  pointer-events: none;
+  z-index: 45;
+  white-space: nowrap;
+  font-weight: 900;
+  font-size: 14px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.72);
+  animation: floatCashUpCenter 1.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes floatCashUp {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px) translateZ(28px) scale(0.85);
+  }
+  18% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(-8px) translateZ(32px) scale(1.06);
+  }
+  75% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(-24px) translateZ(34px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-38px) translateZ(34px) scale(0.95);
+  }
+}
+
+@keyframes floatCashUpCenter {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(10px) translateZ(34px) scale(0.82);
+  }
+  20% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(-10px) translateZ(38px) scale(1.08);
+  }
+  75% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(-32px) translateZ(38px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-50px) translateZ(38px) scale(0.94);
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .board-wrapper,
   .cube,
   .tile,
   .token-badge,
-  .mini-enovate::after {
+  .mini-enovate::after,
+  .floating-naira,
+  .floating-naira-center {
     transition: none !important;
     animation: none !important;
   }
 }
 
-/* ================= MOBILE RESPONSIVE POLISH ================= */
+/* ================= MOBILE & TABLET APP VIEWPORT POLISH ================= */
+@media (max-width: 1023px) {
+  .board-stage {
+    perspective: 950px;
+    padding: 4px 2px 10px 2px;
+  }
+  .board-wrapper {
+    width: min(100%, 58dvh);
+    max-width: 540px;
+  }
+}
+
 @media (max-width: 640px) {
   .board-stage {
-    perspective: 900px;
-    padding: 4px 0 12px 0;
+    perspective: 860px;
+    padding: 2px 0 8px 0;
+  }
+  .board-wrapper {
+    width: min(100%, 54dvh);
+    max-width: 440px;
   }
   .board-plinth {
-    padding: 5px;
-    border-radius: 13px;
+    padding: 4px;
+    border-radius: 12px;
     box-shadow:
       0 2px 0 #16304c,
       0 4px 0 #0d1d2f,
       0 7px 0 #060f19,
-      0 10px 0 #8a6d19,
-      0 20px 36px rgba(0, 0, 0, 0.72);
+      0 9px 0 #8a6d19,
+      0 18px 32px rgba(0, 0, 0, 0.72);
   }
   .board-grid {
     gap: 2px;
   }
   .tile {
     border-radius: 5px;
-    padding: 1px 1.5px 2px 1.5px;
+    padding: 1px 1px 2px 1px;
   }
   .tile-bar {
-    height: 6px;
+    height: 5px;
     border-radius: 3px 3px 1px 1px;
   }
   .tile-name {
-    font-size: clamp(6px, 2.05vw, 8.5px);
+    font-size: clamp(5.8px, 1.95vw, 8.2px);
     line-height: 1.04;
   }
   .tile-price {
-    font-size: clamp(5.8px, 1.8vw, 7.8px);
+    font-size: clamp(5.5px, 1.75vw, 7.6px);
   }
   .owner-dot {
     width: 7px;
@@ -618,9 +716,9 @@ body {
     border-width: 1px;
   }
   .token-badge {
-    width: 17px;
-    height: 17px;
-    font-size: 9.5px;
+    width: 16px;
+    height: 16px;
+    font-size: 9px;
     border-width: 1.5px;
   }
   .mini-shago {
@@ -651,35 +749,35 @@ body {
   }
   .cube,
   .face {
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
     border-radius: 7px;
     padding: 4px;
   }
   .face-1 {
-    transform: rotateY(0deg) translateZ(17px);
+    transform: rotateY(0deg) translateZ(16px);
   }
   .face-2 {
-    transform: rotateY(90deg) translateZ(17px);
+    transform: rotateY(90deg) translateZ(16px);
   }
   .face-3 {
-    transform: rotateY(180deg) translateZ(17px);
+    transform: rotateY(180deg) translateZ(16px);
   }
   .face-4 {
-    transform: rotateY(-90deg) translateZ(17px);
+    transform: rotateY(-90deg) translateZ(16px);
   }
   .face-5 {
-    transform: rotateX(90deg) translateZ(17px);
+    transform: rotateX(90deg) translateZ(16px);
   }
   .face-6 {
-    transform: rotateX(-90deg) translateZ(17px);
+    transform: rotateX(-90deg) translateZ(16px);
   }
   .pip {
-    width: 5.5px;
-    height: 5.5px;
+    width: 5px;
+    height: 5px;
   }
   .board-center {
-    padding: 7px 5px;
-    border-radius: 10px;
+    padding: 6px 4px;
+    border-radius: 9px;
   }
 }

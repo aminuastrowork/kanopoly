@@ -1,7 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BOARD_COORDS, fmt, fmtShort, GROUPS, SPACES } from '../gameData';
-import type { BoardSpace, Player, PropertyOwnership } from '../types';
+import {
+  BOARD_COORDS,
+  fmt,
+  fmtShort,
+  GROUPS,
+  QUICK_MATCH_TURNS,
+  SPACES,
+  WEALTH_GOAL,
+} from '../gameData';
+import type { BoardSpace, FloatingEffect, MatchFormat, Player, PropertyOwnership } from '../types';
 import { DiceCube3D } from './DiceCube3D';
+
+const FLOAT_TONE_STYLES: Record<FloatingEffect['tone'], string> = {
+  gold: 'bg-[#b18b1f] text-[#fffbeb]',
+  green: 'bg-[#047857] text-[#ecfdf5]',
+  red: 'bg-[#b91c1c] text-[#fef2f2]',
+  cyan: 'bg-[#0e7490] text-[#ecfeff]',
+};
 
 interface Board3DProps {
   players: Player[];
@@ -12,6 +27,10 @@ interface Board3DProps {
   isSpinningDice: boolean;
   diceSpinSeed: number;
   hoppingPlayerId: number | null;
+  floatingEffects: FloatingEffect[];
+  matchFormat: MatchFormat;
+  roundCount: number;
+  doublesStreak: number;
   gameActive: boolean;
   hasRolled: boolean;
   isBusy: boolean;
@@ -24,6 +43,8 @@ interface Board3DProps {
   onRoll: () => void;
   onEndTurn: () => void;
   onPayTribunal: () => void;
+  onUseJailFree: () => void;
+  onDeclareBankruptcy: () => void;
 }
 
 function renderStructures(sp: BoardSpace, info?: PropertyOwnership): React.ReactNode {
@@ -72,6 +93,10 @@ export const Board3D: React.FC<Board3DProps> = ({
   isSpinningDice,
   diceSpinSeed,
   hoppingPlayerId,
+  floatingEffects,
+  matchFormat,
+  roundCount,
+  doublesStreak,
   gameActive,
   hasRolled,
   isBusy,
@@ -84,6 +109,8 @@ export const Board3D: React.FC<Board3DProps> = ({
   onRoll,
   onEndTurn,
   onPayTribunal,
+  onUseJailFree,
+  onDeclareBankruptcy,
 }) => {
   const [dragging, setDragging] = useState(false);
   const dragStateRef = useRef({
@@ -143,12 +170,49 @@ export const Board3D: React.FC<Board3DProps> = ({
   };
 
   const activePlayer = players[currentPlayerIdx];
-  const canHumanAct = Boolean(gameActive && activePlayer && !activePlayer.isAI && isMyTurn);
+  const inDebt = Boolean(
+    gameActive &&
+      activePlayer &&
+      !activePlayer.isAI &&
+      !activePlayer.bankrupt &&
+      activePlayer.cash < 0 &&
+      isMyTurn
+  );
+  const canHumanAct = Boolean(
+    gameActive && activePlayer && !activePlayer.isAI && !activePlayer.bankrupt && isMyTurn && !inDebt
+  );
+  const hasJailPass = Boolean(activePlayer && (activePlayer.jailFreeCards || 0) > 0);
+  const centerEffects = floatingEffects.filter((ef) => ef.spaceId === 'center');
+
+  const formatLabel =
+    matchFormat === 'quick15'
+      ? `Round ${Math.min(roundCount + 1, QUICK_MATCH_TURNS)}/${QUICK_MATCH_TURNS}`
+      : matchFormat === 'wealth4m'
+        ? `Goal ${fmtShort(WEALTH_GOAL)}`
+        : null;
 
   return (
     <section className="lg:col-span-8 flex flex-col items-center">
+      {inDebt && activePlayer && (
+        <div className="w-full max-w-[720px] mb-2 p-3 rounded-xl bg-[#3b1219]/95 border border-[#ef4444] flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs">
+          <div className="text-[#fecaca] text-center sm:text-left">
+            <strong className="text-white">Balance Negative ({fmt(activePlayer.cash)})!</strong>{' '}
+            Tap your hubs to Mortgage or Sell Shagos, cash out investments, or declare bankruptcy.
+          </div>
+          <button
+            type="button"
+            onClick={onDeclareBankruptcy}
+            className="min-h-[38px] px-3.5 rounded-lg bg-[#991b1b] hover:bg-[#b91c1c] text-white font-bold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Declare Bankruptcy
+          </button>
+        </div>
+      )}
+
       <div className="w-full max-w-[720px] flex items-center justify-between gap-3 text-xs text-[#e7dcc5]/75 px-1 mb-1">
-        <span className="truncate">Drag board to orbit 3D · Tap any tile to inspect</span>
+        <span className="truncate">
+          {formatLabel ? `${formatLabel} · Drag to orbit 3D` : 'Drag board to orbit 3D · Tap any tile'}
+        </span>
         <span className="font-semibold text-[#f2d06b] whitespace-nowrap shrink-0">
           {activePlayer && gameActive && !activePlayer.bankrupt
             ? isMyTurn
@@ -175,12 +239,21 @@ export const Board3D: React.FC<Board3DProps> = ({
               <div className="board-center">
                 <div className="center-pattern" />
 
+                {centerEffects.map((ef) => (
+                  <div
+                    key={ef.id}
+                    className={`floating-naira-center font-mono-num ${FLOAT_TONE_STYLES[ef.tone]}`}
+                  >
+                    {ef.text}
+                  </div>
+                ))}
+
                 <div className="relative z-10 text-center">
                   <div className="font-royal text-sm sm:text-xl font-extrabold tracking-widest text-[#f2d06b] drop-shadow">
                     KANOPOLY 3D
                   </div>
                   <div className="text-[9px] sm:text-[11px] text-[#a5f3fc] tracking-wider font-semibold">
-                    Markets · Tech · Enovatelab
+                    {formatLabel ? `${formatLabel} · Enovatelab` : 'Markets · Tech · Enovatelab'}
                   </div>
                 </div>
 
@@ -198,8 +271,8 @@ export const Board3D: React.FC<Board3DProps> = ({
                     <span className="font-mono-num text-[#10b981]">{fmt(durbarPot)}</span>
                   </div>
 
-                  {/* Courtyard CTA (Desktop / Tablet; Mobile uses dedicated thumb bar below board) */}
-                  <div className="hidden sm:flex items-center gap-2 w-full justify-center flex-wrap">
+                  {/* Courtyard CTA (Desktop >= 1024px; Mobile/Tablet uses fixed native bottom dock) */}
+                  <div className="hidden lg:flex items-center gap-2 w-full justify-center flex-wrap">
                     {(!canHumanAct || !hasRolled) && (
                       <button
                         type="button"
@@ -207,7 +280,7 @@ export const Board3D: React.FC<Board3DProps> = ({
                         disabled={!canHumanAct || isBusy}
                         className="btn-gold px-5 py-2 rounded-xl text-xs sm:text-sm tracking-wide whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Roll Dice
+                        {doublesStreak > 0 && !hasRolled ? 'Roll Doubles Bonus' : 'Roll Dice'}
                       </button>
                     )}
 
@@ -219,6 +292,17 @@ export const Board3D: React.FC<Board3DProps> = ({
                         className="btn-terracotta px-5 py-2 rounded-xl text-xs sm:text-sm tracking-wide whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         Next Turn
+                      </button>
+                    )}
+
+                    {canHumanAct && !hasRolled && activePlayer?.inJail && hasJailPass && (
+                      <button
+                        type="button"
+                        onClick={onUseJailFree}
+                        disabled={isBusy}
+                        className="px-3 py-2 rounded-xl text-[11px] font-bold bg-[#0e3a4d] border border-[#00e5ff] text-[#a5f3fc] hover:bg-[#134e66] transition whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        🎟️ Use Pardon
                       </button>
                     )}
 
@@ -246,6 +330,7 @@ export const Board3D: React.FC<Board3DProps> = ({
                   sp.type === 'go' || sp.type === 'jail' || sp.type === 'parking' || sp.type === 'gotojail';
                 const isActiveTile = activePlayer && !activePlayer.bankrupt && activePlayer.pos === sp.id;
                 const grp = sp.group ? GROUPS[sp.group] : null;
+                const tileEffects = floatingEffects.filter((ef) => ef.spaceId === sp.id);
 
                 let tileClass = 'tile';
                 if (isCorner) tileClass += ' tile-corner';
@@ -263,6 +348,14 @@ export const Board3D: React.FC<Board3DProps> = ({
                     className={tileClass}
                     aria-label={`${sp.name}${sp.price ? `, price ${fmtShort(sp.price)}` : ''}`}
                   >
+                    {tileEffects.map((ef) => (
+                      <span
+                        key={ef.id}
+                        className={`floating-naira font-mono-num ${FLOAT_TONE_STYLES[ef.tone]}`}
+                      >
+                        {ef.text}
+                      </span>
+                    ))}
                     {isCorner ? (
                       <>
                         <span className="text-sm sm:text-lg leading-none">{sp.emoji}</span>
@@ -287,6 +380,11 @@ export const Board3D: React.FC<Board3DProps> = ({
                         />
                         {renderStructures(sp, ownerInfo)}
                         {ownerInfo?.bashi && <span className="bashi-badge">BASHI</span>}
+                        {ownerInfo?.mortgaged && (
+                          <span className="bashi-badge" style={{ background: '#475569' }}>
+                            MORT
+                          </span>
+                        )}
                         <div className="flex-1 flex flex-col justify-center px-0.5 w-full">
                           <div className="tile-name">{sp.name}</div>
                           {sp.sub && (
@@ -344,68 +442,6 @@ export const Board3D: React.FC<Board3DProps> = ({
                 );
               })}
             </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Ergonomic Thumb Action Bar (below board, zero sticky bloat) */}
-      <div className="sm:hidden w-full max-w-[720px] mt-1 px-0.5">
-        <div className="panel-glass rounded-2xl p-3 flex items-center justify-between gap-2.5">
-          {activePlayer ? (
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className="w-9 h-9 rounded-full flex items-center justify-center text-base border-2 shrink-0 shadow-md"
-                style={{
-                  background: activePlayer.token.gradient || activePlayer.token.color,
-                  borderColor: activePlayer.token.ringColor || '#ffffff',
-                }}
-              >
-                {activePlayer.token.emoji}
-              </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate">{activePlayer.name}</div>
-                <div className="text-[11px] font-mono-num text-[#f2d06b] font-semibold">
-                  {fmtShort(activePlayer.cash)}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="text-xs text-[#e7dcc5]/70">Open Lobby to start</div>
-          )}
-
-          <div className="flex items-center gap-2 shrink-0">
-            {canHumanAct && !hasRolled && activePlayer?.inJail && activePlayer.cash >= 100000 && (
-              <button
-                type="button"
-                onClick={onPayTribunal}
-                disabled={isBusy}
-                className="min-h-[44px] px-3 rounded-xl text-xs font-bold bg-[#1e3a5f] border border-[#f2d06b] text-[#f2d06b] whitespace-nowrap cursor-pointer"
-              >
-                Pay ₦100k
-              </button>
-            )}
-
-            {(!canHumanAct || !hasRolled) && (
-              <button
-                type="button"
-                onClick={onRoll}
-                disabled={!canHumanAct || isBusy}
-                className="btn-gold min-h-[44px] px-5 rounded-xl text-xs tracking-wide whitespace-nowrap cursor-pointer"
-              >
-                Roll Dice
-              </button>
-            )}
-
-            {canHumanAct && hasRolled && (
-              <button
-                type="button"
-                onClick={onEndTurn}
-                disabled={isBusy}
-                className="btn-terracotta min-h-[44px] px-5 rounded-xl text-xs tracking-wide whitespace-nowrap cursor-pointer"
-              >
-                Next Turn
-              </button>
-            )}
           </div>
         </div>
       </div>

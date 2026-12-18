@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { ArrowLeftRight } from 'lucide-react';
 import { calcNetWorth, fmtShort } from '../gameData';
 import type { LogEntry, LogTone, Player, PropertyOwnership } from '../types';
 
@@ -10,6 +11,9 @@ interface KasuwaSidebarProps {
   roomCode: string | null;
   logs: LogEntry[];
   onOpenInvest: () => void;
+  onOpenTrade: () => void;
+  canTrade: boolean;
+  mobileSection?: 'board' | 'ledger' | 'feed';
 }
 
 const LOG_TONE_CLASSES: Record<LogTone, string> = {
@@ -28,40 +32,22 @@ export const KasuwaSidebar: React.FC<KasuwaSidebarProps> = ({
   roomCode,
   logs,
   onOpenInvest,
+  onOpenTrade,
+  canTrade,
+  mobileSection = 'board',
 }) => {
-  const [mobilePanel, setMobilePanel] = useState<'ledger' | 'activity'>('ledger');
   const active = players[currentPlayerIdx];
+  const showLedgerMobile = mobileSection === 'ledger';
+  const showFeedMobile = mobileSection === 'feed';
 
   return (
-    <aside className="lg:col-span-4 space-y-3 sm:space-y-4 pb-safe">
-      {/* Mobile-only Tab Switcher for compact vertical scanning */}
-      <div className="lg:hidden grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#07131e]/90 border border-[#d4af37]/30">
-        <button
-          type="button"
-          onClick={() => setMobilePanel('ledger')}
-          className={`min-h-[40px] rounded-lg text-xs font-bold transition cursor-pointer ${
-            mobilePanel === 'ledger'
-              ? 'bg-[#d4af37] text-[#161005]'
-              : 'text-[#e7dcc5]/80 hover:text-white'
-          }`}
-        >
-          Kasuwa Ledger ({players.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobilePanel('activity')}
-          className={`min-h-[40px] rounded-lg text-xs font-bold transition cursor-pointer ${
-            mobilePanel === 'activity'
-              ? 'bg-[#00e5ff] text-[#031922]'
-              : 'text-[#e7dcc5]/80 hover:text-white'
-          }`}
-        >
-          Activity Feed ({logs.length})
-        </button>
-      </div>
-
+    <aside
+      className={`${
+        mobileSection === 'board' ? 'hidden lg:block' : 'block'
+      } lg:col-span-4 space-y-3 sm:space-y-4`}
+    >
       {/* Kasuwa Ledger */}
-      <div className={`${mobilePanel === 'ledger' ? 'block' : 'hidden lg:block'} panel-glass rounded-2xl p-4`}>
+      <div className={`${showLedgerMobile ? 'block' : 'hidden lg:block'} panel-glass rounded-2xl p-4`}>
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="font-royal text-sm font-bold text-[#f2d06b] tracking-wider">
             Kasuwa Ledger
@@ -122,6 +108,14 @@ export const KasuwaSidebar: React.FC<KasuwaSidebarProps> = ({
                               Tribunal
                             </span>
                           )}
+                          {(p.jailFreeCards || 0) > 0 && (
+                            <span
+                              className="text-[10px] font-semibold text-[#fde68a] shrink-0"
+                              title="Royal Pardon (Get Out of Tribunal Free)"
+                            >
+                              🎟️×{p.jailFreeCards}
+                            </span>
+                          )}
                           {p.bankrupt && (
                             <span className="text-[10px] font-semibold text-[#fca5a5] shrink-0">
                               Out
@@ -135,7 +129,11 @@ export const KasuwaSidebar: React.FC<KasuwaSidebarProps> = ({
                     </div>
 
                     <div className="text-right shrink-0 font-mono-num">
-                      <div className="text-xs font-extrabold text-[#f2d06b]">
+                      <div
+                        className={`text-xs font-extrabold ${
+                          p.cash < 0 ? 'text-[#f87171]' : 'text-[#f2d06b]'
+                        }`}
+                      >
                         {fmtShort(p.cash)}
                       </div>
                       <div className="text-[10px] text-[#a5f3fc]">NW {fmtShort(nw.total)}</div>
@@ -158,25 +156,44 @@ export const KasuwaSidebar: React.FC<KasuwaSidebarProps> = ({
         </div>
 
         {players.length > 0 && (
-          <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between text-[11px] text-[#e7dcc5]/65">
-            <span>Gold: Cash · Terracotta: Hubs · Cyan: Invest</span>
+          <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-[#e7dcc5]/65">
+            <span className="truncate">Gold: Cash · Terracotta: Hubs · Cyan: Invest</span>
+            <button
+              type="button"
+              onClick={onOpenTrade}
+              disabled={!canTrade}
+              className="inline-flex items-center gap-1 px-2.5 min-h-[32px] rounded-lg bg-[#132940] border border-[#d4af37]/40 text-[#f2d06b] font-semibold hover:border-[#f2d06b] disabled:opacity-35 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3 h-3" />
+              <span>Trade</span>
+            </button>
           </div>
         )}
       </div>
 
       {/* Market Activity Feed */}
-      <div className={`${mobilePanel === 'activity' ? 'block' : 'hidden lg:block'} panel-glass rounded-2xl p-4`}>
+      <div className={`${showFeedMobile ? 'block' : 'hidden lg:block'} panel-glass rounded-2xl p-4`}>
         <div className="flex items-center justify-between gap-2 mb-3">
           <h3 className="font-royal text-sm font-bold text-[#f2d06b] tracking-wider">
             Market Activity
           </h3>
-          <button
-            type="button"
-            onClick={onOpenInvest}
-            className="text-xs font-semibold text-[#22d3ee] hover:underline whitespace-nowrap shrink-0 cursor-pointer py-1"
-          >
-            Open Exchange
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenTrade}
+              disabled={!canTrade}
+              className="text-xs font-semibold text-[#f2d06b] hover:underline disabled:opacity-35 whitespace-nowrap cursor-pointer py-1"
+            >
+              Trade Desk
+            </button>
+            <button
+              type="button"
+              onClick={onOpenInvest}
+              className="text-xs font-semibold text-[#22d3ee] hover:underline whitespace-nowrap cursor-pointer py-1"
+            >
+              Open Exchange
+            </button>
+          </div>
         </div>
 
         <div className="custom-scroll max-h-60 overflow-y-auto space-y-1.5 text-xs pr-1">

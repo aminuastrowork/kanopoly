@@ -62,6 +62,7 @@ export interface PropertyOwnership {
   level: number;
   bashi: boolean;
   debt: number;
+  mortgaged?: boolean;
 }
 
 export interface Player {
@@ -73,6 +74,7 @@ export interface Player {
   pos: number;
   inJail: boolean;
   jailTurns: number;
+  jailFreeCards?: number;
   bankrupt: boolean;
   isAI: boolean;
   investments: Record<string, number>;
@@ -104,6 +106,10 @@ export interface MarketCard {
   emoji: string;
   cash: number;
   toPot?: boolean;
+  grantsJailFree?: boolean;
+  moveToSpaceId?: number;
+  goToJail?: boolean;
+  perStructureFee?: number;
 }
 
 export interface DrawnCardState {
@@ -124,15 +130,48 @@ export interface NetWorthBreakdown {
   total: number;
 }
 
+export type MatchFormat = 'classic' | 'quick15' | 'wealth4m';
+
+export interface FloatingEffect {
+  id: string;
+  spaceId: number | 'center';
+  text: string;
+  tone: 'gold' | 'green' | 'red' | 'cyan';
+}
+
+export interface TradeOffer {
+  fromId: number;
+  toId: number;
+  offerPropIds: number[];
+  requestPropIds: number[];
+  offerCash: number;
+  requestCash: number;
+  offerJailFree?: number;
+  requestJailFree?: number;
+  round?: number;
+  note?: string;
+}
+
+export interface AuctionState {
+  spaceId: number;
+  highestBid: number;
+  highestBidderId: number | null;
+  passedPlayerIds: number[];
+  activeBidderIdx: number;
+  statusMessage: string;
+}
+
 export interface GameSnapshot {
   players: Player[];
   owners: Record<number, PropertyOwnership>;
   currentPlayerIdx: number;
   durbarPot: number;
   hasRolled: boolean;
+  doublesStreak: number;
   lastDice: [number, number];
   logs: LogEntry[];
   sessionStats: SessionStats;
+  roundCount: number;
 }
 
 export interface HallOfFameEntry {
@@ -152,6 +191,9 @@ export interface OnlineRoomDoc {
   hostUid: string;
   memberUids: string[];
   status: 'lobby' | 'playing' | 'finished';
+  matchFormat: MatchFormat;
+  turnCount: number;
+  pendingTrade: TradeOffer | Record<string, never>;
   players: Player[];
   owners: Record<string, PropertyOwnership>;
   durbarPot: number;

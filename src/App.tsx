@@ -2,14 +2,27 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { Unsubscribe } from 'firebase/firestore';
 import {
+  ArrowLeftRight,
+  BookOpen,
   Box,
   Crosshair,
+  LayoutGrid,
   Pause,
   RotateCcw,
+  ScrollText,
+  TrendingUp,
+  Trophy,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { playTone } from './audio';
+import {
+  playCoinChime,
+  playDealChime,
+  playGavelStrike,
+  playTone,
+  playVictoryFanfare,
+} from './audio';
 import { Board3D } from './components/Board3D';
 import {
   CardModal,
@@ -22,6 +35,11 @@ import {
   VictoryModal,
 } from './components/GameModals';
 import { KasuwaSidebar } from './components/KasuwaSidebar';
+import {
+  AuctionModal,
+  IncomingTradeModal,
+  TradeModal,
+} from './components/TradeAuctionModals';
 import {
   auth,
   createFirestoreRoom,
@@ -39,30 +57,43 @@ import {
   buildCustomToken,
   calcNetWorth,
   calcRent,
+  canBuildEvenly,
+  canSellEvenly,
+  evaluateAiAuctionMaxBid,
+  evaluateAiTrade,
   fmt,
   fmtShort,
   genRoomCode,
+  getMortgageValue,
+  getStructureRefund,
+  getUnmortgageCost,
   GO_SALARY,
-  hasFullGroup,
+  hasGroupBuildings,
   INVESTMENTS,
   MAX_HISTORY,
+  QUICK_MATCH_TURNS,
   SARKIN_CARDS,
   SPACES,
   STARTING_CASH,
   TOKENS,
   TRIBUNAL_FINE,
+  WEALTH_GOAL,
 } from './gameData';
 import type {
+  AuctionState,
   DrawnCardState,
+  FloatingEffect,
   GameSnapshot,
   HallOfFameEntry,
   LocalModeOption,
   LogEntry,
   LogTone,
+  MatchFormat,
   OnlineRoomDoc,
   Player,
   PropertyOwnership,
   SessionStats,
+  TradeOffer,
 } from './types';
 
 const LOCAL_HOF_KEY = 'kanopoly_3d_hof_v1';
@@ -113,6 +144,112 @@ function parseOwnersMap(
   return out;
 }
 
+function isTradeOffer(obj: unknown): obj is TradeOffer {
+  return (
+    typeof obj === 'object' &&
+    obj !== null &&
+    'fromId' in obj &&
+    'toId' in obj &&
+    typeof (obj as TradeOffer).fromId === 'number' &&
+    typeof (obj as TradeOffer).toId === 'number'
+  );
+}
+
+/** Attempt to liquidate AI assets (investments -> structures -> mortgages) to cover negative cash */
+function autoLiquidateAi(
+  ai: Player,
+  owners: Record<number, PropertyOwnership>,
+  pushLog: (msg: string, tone?: LogTone) => void
+): void {
+  if (ai.cash >= 0) return;
+  // 1. Sell investments first
+  for (const inv of INVESTMENTS) {
+    while (ai.cash < 0 && (ai.investments?.[inv.id] || 0) > 0) {
+      ai.investments[inv.id] -= 1;
+      ai.cash += inv.unit;
+      pushLog(`${ai.name} liquidated 1 unit of ${inv.name} to cover debt.`, 'cyan');
+    }
+  }
+  // 2. Sell structures evenly
+  let soldAny = true;
+  while (ai.cash < 0 && soldAny) {
+    soldAny = false;
+    for (const [sidStr, info] of Object.entries(owners)) {
+      const sid = Number(sidStr);
+      const sp = SPACES[sid];
+      if (info.ownerId === ai.id && info.level > 0 && sp && canSellEvenly(sid, ai.id, owners)) {
+        info.level -= 1;
+        const refund = getStructureRefund(sp);
+        ai.cash += refund;
+        pushLog(`${ai.name} sold a level at ${sp.name} (+${fmtShort(refund)}) to stay solvent.`, 'gold');
+        soldAny = true;
+        if (ai.cash >= 0) break;
+      }
+    }
+  }
+  // 3. Mortgage unimproved properties
+  for (const [sidStr, info] of Object.entries(owners)) {
+    if (ai.cash >= 0) break;
+    const sid = Number(sidStr);
+    const sp = SPACES[sid];
+    if (
+      info.ownerId === ai.id &&
+      !info.mortgaged &&
+      !info.bashi &&
+      sp &&
+      !hasGroupBuildings(sp.group, owners)
+    ) {
+      info.mortgaged = true;
+      const mort = getMortgageValue(sp);
+      ai.cash += mort;
+      pushLog(`${ai.name} mortgaged ${sp.name} (+${fmtShort(mort)}) to cover debt.`, 'gold');
+    }
+  }
+}
+
+/** Transfer all assets of a bankrupt player to creditorId (or back to the Bank if null) */
+function settleBankruptAssets(
+  bankruptPlayer: Player,
+  creditorId: number | null,
+  players: Player[],
+  owners: Record<number, PropertyOwnership>,
+  pushLog: (msg: string, tone?: LogTone) => void
+): void {
+  bankruptPlayer.bankrupt = true;
+  bankruptPlayer.inJail = false;
+  const creditor =
+    creditorId !== null ? players.find((p) => p.id === creditorId && !p.bankrupt) : undefined;
+
+  if (creditor) {
+    const pardons = bankruptPlayer.jailFreeCards || 0;
+    if (pardons > 0) {
+      creditor.jailFreeCards = (creditor.jailFreeCards || 0) + pardons;
+      bankruptPlayer.jailFreeCards = 0;
+    }
+    let transferred = 0;
+    for (const [sidStr, info] of Object.entries(owners)) {
+      if (info.ownerId === bankruptPlayer.id) {
+        owners[Number(sidStr)] = { ...info, ownerId: creditor.id };
+        transferred += 1;
+      }
+    }
+    pushLog(
+      `${bankruptPlayer.name} went bankrupt to ${creditor.name}${
+        transferred > 0 ? ` — ${transferred} hubs transferred!` : '!'
+      }`,
+      'red'
+    );
+  } else {
+    for (const [sidStr, info] of Object.entries(owners)) {
+      if (info.ownerId === bankruptPlayer.id) {
+        delete owners[Number(sidStr)];
+      }
+    }
+    bankruptPlayer.jailFreeCards = 0;
+    pushLog(`${bankruptPlayer.name} declared bankruptcy — all hubs returned to the Kano market!`, 'red');
+  }
+}
+
 export default function App() {
   // Core Game State
   const [players, setPlayers] = useState<Player[]>([]);
@@ -120,6 +257,8 @@ export default function App() {
   const [currentPlayerIdx, setCurrentPlayerIdx] = useState(0);
   const [durbarPot, setDurbarPot] = useState(0);
   const [hasRolled, setHasRolled] = useState(false);
+  const [doublesStreak, setDoublesStreak] = useState(0);
+  const [lastCreditorId, setLastCreditorId] = useState<number | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [gameActive, setGameActive] = useState(false);
   const [lastDice, setLastDice] = useState<[number, number]>([4, 3]);
@@ -134,8 +273,20 @@ export default function App() {
   });
   const [moveHistory, setMoveHistory] = useState<GameSnapshot[]>([]);
 
+  // Pacing, Floating Feedback, Auctions & Negotiation
+  const [matchFormat, setMatchFormat] = useState<MatchFormat>('classic');
+  const [roundCount, setRoundCount] = useState(0);
+  const [floatingEffects, setFloatingEffects] = useState<FloatingEffect[]>([]);
+  const [auction, setAuction] = useState<AuctionState | null>(null);
+  const [tradeOpen, setTradeOpen] = useState(false);
+  const [counterFrom, setCounterFrom] = useState<TradeOffer | null>(null);
+  const [tradeFeedback, setTradeFeedback] = useState('');
+  const [pendingTrade, setPendingTrade] = useState<TradeOffer | null>(null);
+
   // UI & Modal State
   const [setupOpen, setSetupOpen] = useState(true);
+  const [initialLobbyTab, setInitialLobbyTab] = useState<'local' | 'online'>('local');
+  const [invitedRoomCode, setInvitedRoomCode] = useState<string | null>(null);
   const [tileModalState, setTileModalState] = useState<{
     spaceId: number | null;
     justLanded: boolean;
@@ -146,6 +297,7 @@ export default function App() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [victoryText, setVictoryText] = useState<string | null>(null);
+  const [mobileSection, setMobileSection] = useState<'board' | 'ledger' | 'feed'>('board');
 
   // Lobby Configuration (Custom Avatars & Color Themes)
   const [localPlayerName, setLocalPlayerName] = useState('Sarkin Trade');
@@ -156,10 +308,10 @@ export default function App() {
   const [p2ThemeId, setP2ThemeId] = useState('enovate-cyan');
   const [localMode, setLocalMode] = useState<LocalModeOption>('2ai');
 
-  // Camera & Audio (Gentler 3D angle on narrow phone screens)
+  // Camera & Audio (Crisp gentle 3D tilt on mobile screens)
   const [is3D, setIs3D] = useState(true);
   const [camRotX, setCamRotX] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 640 ? 20 : 32
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 12 : 32
   );
   const [camRotZ, setCamRotZ] = useState(0);
   const [soundMuted, setSoundMuted] = useState(false);
@@ -177,6 +329,7 @@ export default function App() {
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   // Hall of Fame
   const [hallOfFame, setHallOfFame] = useState<HallOfFameEntry[]>(() => loadLocalHof());
@@ -194,12 +347,17 @@ export default function App() {
     currentPlayerIdx,
     durbarPot,
     hasRolled,
+    doublesStreak,
+    lastCreditorId,
     isBusy,
     gameActive,
     isPaused,
     lastDice,
     logs,
     sessionStats,
+    matchFormat,
+    roundCount,
+    pendingTrade,
     isOnline,
     roomCode,
     myPlayerId,
@@ -211,17 +369,50 @@ export default function App() {
     currentPlayerIdx,
     durbarPot,
     hasRolled,
+    doublesStreak,
+    lastCreditorId,
     isBusy,
     gameActive,
     isPaused,
     lastDice,
     logs,
     sessionStats,
+    matchFormat,
+    roundCount,
+    pendingTrade,
     isOnline,
     roomCode,
     myPlayerId,
     authUser,
   };
+
+  // Floating Naira Popup Helper
+  const spawnFloat = useCallback(
+    (spaceId: number | 'center', text: string, tone: FloatingEffect['tone']) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setFloatingEffects((prev) => [...prev.slice(-10), { id, spaceId, text, tone }]);
+      window.setTimeout(() => {
+        setFloatingEffects((prev) => prev.filter((item) => item.id !== id));
+      }, 1650);
+    },
+    []
+  );
+
+  // Parse Shareable Invite Link (?room=XXXX) on mount
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const invited = params.get('room')?.trim().toUpperCase();
+      if (invited && /^[A-Z2-9]{4}$/.test(invited)) {
+        setInvitedRoomCode(invited);
+        setJoinCode(invited);
+        setInitialLobbyTab('online');
+        setSetupOpen(true);
+      }
+    } catch {
+      // Ignore URL parse errors
+    }
+  }, []);
 
   // Subscribe to Firebase Auth state
   useEffect(() => {
@@ -251,20 +442,33 @@ export default function App() {
       owners: Record<number, PropertyOwnership>;
       durbarPot: number;
       currentPlayerIdx: number;
+      turnCount?: number;
+      pendingTrade?: TradeOffer | null;
       hasRolled: boolean;
       lastDice: [number, number];
       logs: LogEntry[];
       status?: 'playing' | 'finished';
       winnerName?: string;
     }) => {
-      const { isOnline: onlineNow, roomCode: codeNow } = stateRef.current;
+      const { isOnline: onlineNow, roomCode: codeNow, roundCount: rc, pendingTrade: pt } =
+        stateRef.current;
       if (!onlineNow || !codeNow) return;
+      const tradeToWrite =
+        overrides.pendingTrade === undefined
+          ? pt
+            ? (pt as unknown as Record<string, unknown>)
+            : {}
+          : overrides.pendingTrade
+            ? (overrides.pendingTrade as unknown as Record<string, unknown>)
+            : {};
       try {
         await pushFirestoreRoomState(codeNow, {
           players: overrides.players,
           owners: overrides.owners,
           durbarPot: overrides.durbarPot,
           currentPlayerIdx: overrides.currentPlayerIdx,
+          turnCount: overrides.turnCount ?? rc,
+          pendingTrade: tradeToWrite,
           hasRolled: overrides.hasRolled,
           lastDice: overrides.lastDice,
           logs: overrides.logs,
@@ -288,9 +492,11 @@ export default function App() {
         currentPlayerIdx: s.currentPlayerIdx,
         durbarPot: s.durbarPot,
         hasRolled: s.hasRolled,
+        doublesStreak: s.doublesStreak,
         lastDice: s.lastDice,
         logs: s.logs.slice(0, 25),
         sessionStats: s.sessionStats,
+        roundCount: s.roundCount,
       })
     );
     setMoveHistory((prev) => [...prev.slice(-(MAX_HISTORY - 1)), snap]);
@@ -308,11 +514,15 @@ export default function App() {
       setCurrentPlayerIdx(snap.currentPlayerIdx);
       setDurbarPot(snap.durbarPot);
       setHasRolled(snap.hasRolled);
+      setDoublesStreak(snap.doublesStreak || 0);
       setLastDice(snap.lastDice);
       setSessionStats(snap.sessionStats);
+      setRoundCount(snap.roundCount || 0);
       setLogs([makeLog('Rewound to previous turn snapshot.', 'cyan'), ...snap.logs].slice(0, 35));
       setTileModalState({ spaceId: null, justLanded: false });
       setDrawnCard(null);
+      setAuction(null);
+      setPendingTrade(null);
       return prev.slice(0, -1);
     });
   }, []);
@@ -357,6 +567,69 @@ export default function App() {
     []
   );
 
+  // Unified Victory Condition Evaluator (Elimination, 15-Round Quick Match, ₦4.0M Wealth Race)
+  const evaluateVictory = useCallback(
+    (
+      nextPlayers: Player[],
+      nextOwners: Record<number, PropertyOwnership>,
+      nextRoundCount: number,
+      format: MatchFormat,
+      stats: SessionStats,
+      onlineMode: boolean
+    ): { finished: boolean; winnerName: string } => {
+      const alive = nextPlayers.filter((x) => !x.bankrupt);
+      if (alive.length === 1) {
+        const winner = alive[0];
+        const nw = calcNetWorth(winner, nextOwners);
+        playVictoryFanfare(soundMutedRef.current);
+        setGameActive(false);
+        setVictoryText(
+          `${winner.name} reigns supreme over Kano's markets & tech hubs with a Net Worth of ${fmt(
+            nw.total
+          )}!`
+        );
+        void recordVictory(winner, nextOwners, stats, onlineMode);
+        return { finished: true, winnerName: winner.name };
+      }
+
+      if (format === 'wealth4m') {
+        const wealthy = alive
+          .map((pl) => ({ pl, nw: calcNetWorth(pl, nextOwners).total }))
+          .filter((x) => x.nw >= WEALTH_GOAL)
+          .sort((a, b) => b.nw - a.nw);
+        if (wealthy.length > 0) {
+          const { pl: winner, nw } = wealthy[0];
+          playVictoryFanfare(soundMutedRef.current);
+          setGameActive(false);
+          setVictoryText(
+            `${winner.name} hit the ${fmtShort(WEALTH_GOAL)} Wealth Race goal first with ${fmt(nw)}!`
+          );
+          void recordVictory(winner, nextOwners, stats, onlineMode);
+          return { finished: true, winnerName: winner.name };
+        }
+      }
+
+      if (format === 'quick15' && nextRoundCount >= QUICK_MATCH_TURNS) {
+        const ranked = alive
+          .map((pl) => ({ pl, nw: calcNetWorth(pl, nextOwners).total }))
+          .sort((a, b) => b.nw - a.nw);
+        if (ranked.length > 0) {
+          const { pl: winner, nw } = ranked[0];
+          playVictoryFanfare(soundMutedRef.current);
+          setGameActive(false);
+          setVictoryText(
+            `15 Rounds complete! ${winner.name} wins the Quick Match with a Net Worth of ${fmt(nw)}!`
+          );
+          void recordVictory(winner, nextOwners, stats, onlineMode);
+          return { finished: true, winnerName: winner.name };
+        }
+      }
+
+      return { finished: false, winnerName: '' };
+    },
+    [recordVictory]
+  );
+
   // Start Solo / Local Match
   const startLocalGame = useCallback(() => {
     if (roomUnsubRef.current) {
@@ -376,7 +649,8 @@ export default function App() {
     const otherTokens = TOKENS.filter(
       (t) => t.emoji !== myToken.emoji && t.themeId !== myToken.themeId
     );
-    const fallbackPool = otherTokens.length >= 3 ? otherTokens : TOKENS.filter((t) => t.emoji !== myToken.emoji);
+    const fallbackPool =
+      otherTokens.length >= 3 ? otherTokens : TOKENS.filter((t) => t.emoji !== myToken.emoji);
 
     const nextPlayers: Player[] = [
       {
@@ -387,6 +661,7 @@ export default function App() {
         pos: 0,
         inJail: false,
         jailTurns: 0,
+        jailFreeCards: 0,
         bankrupt: false,
         isAI: false,
         investments: {},
@@ -403,6 +678,7 @@ export default function App() {
         pos: 0,
         inJail: false,
         jailTurns: 0,
+        jailFreeCards: 0,
         bankrupt: false,
         isAI: false,
         investments: {},
@@ -419,6 +695,7 @@ export default function App() {
           pos: 0,
           inJail: false,
           jailTurns: 0,
+          jailFreeCards: 0,
           bankrupt: false,
           isAI: true,
           investments: {},
@@ -431,57 +708,132 @@ export default function App() {
     setDurbarPot(0);
     setCurrentPlayerIdx(0);
     setHasRolled(false);
+    setDoublesStreak(0);
+    setLastCreditorId(null);
+    setRoundCount(0);
     setIsBusy(false);
     setGameActive(true);
     setIsPaused(false);
     setVictoryText(null);
     setDrawnCard(null);
+    setAuction(null);
+    setPendingTrade(null);
+    setCounterFrom(null);
+    setTradeOpen(false);
     setTileModalState({ spaceId: null, justLanded: false });
     setMoveHistory([]);
     setSessionStats({ turns: 0, deals: 0, highestNet: STARTING_CASH });
     setLastDice([4, 3]);
     setLogs([
       makeLog(
-        'Welcome to Kanopoly 3D! Explore Kano markets and flagship Enovatelab Limited.',
+        `Welcome to Kanopoly 3D! Mode: ${
+          matchFormat === 'quick15'
+            ? 'Quick Match (15 Rounds)'
+            : matchFormat === 'wealth4m'
+              ? 'Wealth Race (₦4.0M Goal)'
+              : 'Classic Monopoly'
+        }.`,
         'gold'
       ),
     ]);
     setSetupOpen(false);
-  }, [localMode, localPlayerName, p1AvatarId, p1ThemeId, p2PlayerName, p2AvatarId, p2ThemeId]);
+  }, [
+    localMode,
+    localPlayerName,
+    p1AvatarId,
+    p1ThemeId,
+    p2PlayerName,
+    p2AvatarId,
+    p2ThemeId,
+    matchFormat,
+  ]);
 
   // Core End Turn
   const endTurn = useCallback(async () => {
     const s = stateRef.current;
     if (!s.gameActive || s.isBusy) return;
     if (s.isOnline && s.players[s.currentPlayerIdx]?.id !== s.myPlayerId) return;
+    const active = s.players[s.currentPlayerIdx];
+    if (active && !active.isAI && !active.bankrupt && active.cash < 0) return;
 
     let nextIdx = s.currentPlayerIdx;
     let tries = 0;
+    let wrapped = false;
     do {
+      const prev = nextIdx;
       nextIdx = (nextIdx + 1) % s.players.length;
+      if (nextIdx <= prev) wrapped = true;
       tries++;
     } while (s.players[nextIdx]?.bankrupt && tries <= s.players.length);
 
+    const nextRound = wrapped ? s.roundCount + 1 : s.roundCount;
+    setRoundCount(nextRound);
     setHasRolled(false);
+    setDoublesStreak(0);
+    setLastCreditorId(null);
     setCurrentPlayerIdx(nextIdx);
     setTileModalState({ spaceId: null, justLanded: false });
+
+    const victory = evaluateVictory(
+      s.players,
+      s.owners,
+      nextRound,
+      s.matchFormat,
+      s.sessionStats,
+      s.isOnline
+    );
 
     await syncOnlineIfNeeded({
       players: s.players,
       owners: s.owners,
       durbarPot: s.durbarPot,
       currentPlayerIdx: nextIdx,
+      turnCount: nextRound,
       hasRolled: false,
       lastDice: s.lastDice,
       logs: s.logs,
+      status: victory.finished ? 'finished' : 'playing',
+      winnerName: victory.winnerName,
     });
-  }, [syncOnlineIfNeeded]);
+  }, [evaluateVictory, syncOnlineIfNeeded]);
 
-  // Core Roll & Turn Resolution
+  // Start Kasuwa Property Auction
+  const startAuctionForSpace = useCallback(
+    (spaceId: number, startIdx?: number) => {
+      const s = stateRef.current;
+      const sp = SPACES[spaceId];
+      if (!sp || !sp.price || s.owners[spaceId]) return;
+      const opening = Math.round(sp.price * 0.5);
+      const activeIds = s.players.filter((p) => !p.bankrupt);
+      if (activeIds.length === 0) return;
+      const idx = startIdx ?? s.currentPlayerIdx;
+      setTileModalState({ spaceId: null, justLanded: false });
+      playGavelStrike(soundMutedRef.current);
+      setAuction({
+        spaceId,
+        highestBid: opening,
+        highestBidderId: null,
+        passedPlayerIds: [],
+        activeBidderIdx: idx,
+        statusMessage: `Opening floor for ${sp.name} at ${fmtShort(opening)} — place your bids!`,
+      });
+    },
+    []
+  );
+
+  // Core Roll & Turn Resolution (Full Classic Monopoly Rules!)
   const handleRollDice = useCallback(async () => {
     const s = stateRef.current;
     const active = s.players[s.currentPlayerIdx];
-    if (!s.gameActive || s.isPaused || s.isBusy || s.hasRolled || !active || active.bankrupt) {
+    if (
+      !s.gameActive ||
+      s.isPaused ||
+      s.isBusy ||
+      s.hasRolled ||
+      !active ||
+      active.bankrupt ||
+      (!active.isAI && active.cash < 0)
+    ) {
       return;
     }
     if (s.isOnline && active.id !== s.myPlayerId) return;
@@ -496,32 +848,44 @@ export default function App() {
     setSessionStats(nextStats);
     setIsBusy(true);
 
-    // Work on cloned mutable copies during the turn sequence
-    let nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
-    let nextOwners: Record<number, PropertyOwnership> = JSON.parse(JSON.stringify(s.owners));
+    const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
+    const nextOwners: Record<number, PropertyOwnership> = JSON.parse(JSON.stringify(s.owners));
     let nextPot = s.durbarPot;
     let nextLogs = [...s.logs];
     const p = nextPlayers[s.currentPlayerIdx];
+    let creditorForDebt: number | null = null;
+    let pendingAuctionSpaceId: number | null = null;
 
     const pushLog = (msg: string, tone: LogTone = 'default') => {
       nextLogs = [makeLog(msg, tone), ...nextLogs].slice(0, 35);
       setLogs(nextLogs);
     };
 
-    // AI pays Tribunal fine proactively if flush
-    if (p.isAI && p.inJail && p.cash >= 260000) {
-      p.cash -= TRIBUNAL_FINE;
-      nextPot += TRIBUNAL_FINE;
-      p.inJail = false;
-      p.jailTurns = 0;
-      setDurbarPot(nextPot);
-      setPlayers([...nextPlayers]);
-      pushLog(`${p.name} paid ₦100,000 settlement to leave Tribunal.`, 'gold');
+    // AI uses Royal Pardon Pass or pays Tribunal fine proactively
+    if (p.isAI && p.inJail) {
+      if ((p.jailFreeCards || 0) > 0) {
+        p.jailFreeCards = (p.jailFreeCards || 1) - 1;
+        p.inJail = false;
+        p.jailTurns = 0;
+        setPlayers([...nextPlayers]);
+        spawnFloat(6, 'PARDON!', 'cyan');
+        pushLog(`${p.name} used a Royal Pardon Pass to exit the Tribunal!`, 'cyan');
+      } else if (p.cash >= 260000) {
+        p.cash -= TRIBUNAL_FINE;
+        nextPot += TRIBUNAL_FINE;
+        p.inJail = false;
+        p.jailTurns = 0;
+        setDurbarPot(nextPot);
+        setPlayers([...nextPlayers]);
+        spawnFloat(6, '-₦100k', 'gold');
+        pushLog(`${p.name} paid ₦100,000 settlement to leave Tribunal.`, 'gold');
+      }
     }
 
     const d1 = Math.floor(Math.random() * 6) + 1;
     const d2 = Math.floor(Math.random() * 6) + 1;
     const diceTuple: [number, number] = [d1, d2];
+    const isDoubles = d1 === d2;
 
     playTone(soundMutedRef.current, 320, 0.1, 'square', 0.04);
     setLastDice(diceTuple);
@@ -533,15 +897,28 @@ export default function App() {
     setIsSpinningDice(false);
 
     const total = d1 + d2;
+    let escapedJailOnDoubles = false;
+
     if (p.inJail) {
-      if (d1 === d2 || p.jailTurns >= 2) {
+      if (isDoubles) {
         p.inJail = false;
         p.jailTurns = 0;
-        pushLog(`${p.name} cleared the Kasuwa Tribunal!`, 'green');
+        escapedJailOnDoubles = true;
+        spawnFloat(6, 'DOUBLES FREE!', 'green');
+        pushLog(`${p.name} rolled doubles (${d1}+${d2}) and walked free from Tribunal!`, 'green');
+      } else if (p.jailTurns >= 2) {
+        p.inJail = false;
+        p.jailTurns = 0;
+        p.cash -= TRIBUNAL_FINE;
+        nextPot += TRIBUNAL_FINE;
+        spawnFloat(6, '-₦100k', 'red');
+        pushLog(`${p.name} served 3 turns, paid ₦100,000 fine, and exited Tribunal.`, 'gold');
       } else {
         p.jailTurns += 1;
-        pushLog(`${p.name} rolled ${d1}+${d2} — still at the Tribunal.`, 'red');
+        pushLog(`${p.name} rolled ${d1}+${d2} — still at the Tribunal (${p.jailTurns}/3).`, 'red');
         setPlayers([...nextPlayers]);
+        setDurbarPot(nextPot);
+        setDoublesStreak(0);
         setHasRolled(true);
         setIsBusy(false);
         await syncOnlineIfNeeded({
@@ -557,114 +934,104 @@ export default function App() {
       }
     }
 
-    pushLog(`${p.name} rolled ${d1} + ${d2} = ${total}.`, 'default');
+    // Classic Monopoly 3-Consecutive-Doubles Speeding Rule!
+    const nextDoublesStreak = isDoubles && !escapedJailOnDoubles ? s.doublesStreak + 1 : 0;
+    if (nextDoublesStreak >= 3) {
+      p.pos = 6;
+      p.inJail = true;
+      p.jailTurns = 0;
+      playTone(soundMutedRef.current, 180, 0.25, 'sawtooth', 0.055);
+      spawnFloat(6, '3× DOUBLES!', 'red');
+      pushLog(`${p.name} rolled 3 consecutive doubles! Sent straight to Kasuwa Tribunal!`, 'red');
+      setPlayers([...nextPlayers]);
+      setDoublesStreak(0);
+      setHasRolled(true);
+      setIsBusy(false);
+      await syncOnlineIfNeeded({
+        players: nextPlayers,
+        owners: nextOwners,
+        durbarPot: nextPot,
+        currentPlayerIdx: s.currentPlayerIdx,
+        hasRolled: true,
+        lastDice: diceTuple,
+        logs: nextLogs,
+      });
+      return;
+    }
+
+    pushLog(
+      `${p.name} rolled ${d1} + ${d2} = ${total}${isDoubles && !escapedJailOnDoubles ? ' (DOUBLES!)' : ''}.`,
+      isDoubles && !escapedJailOnDoubles ? 'cyan' : 'default'
+    );
+
+    const creditPassGo = () => {
+      p.cash += GO_SALARY;
+      playCoinChime(soundMutedRef.current);
+      spawnFloat(0, '+₦200k', 'gold');
+      pushLog(`${p.name} passed Sabon Zongo (GO) — collected ₦200,000!`, 'gold');
+
+      let totalDiv = 0;
+      for (const inv of INVESTMENTS) {
+        const units = p.investments?.[inv.id] || 0;
+        if (units > 0) {
+          const swing = 0.75 + Math.random() * 0.65;
+          totalDiv += Math.round(units * inv.unit * inv.baseYield * swing);
+        }
+      }
+      if (totalDiv > 0) {
+        p.cash += totalDiv;
+        spawnFloat('center', `DIV +${fmtShort(totalDiv)}`, 'cyan');
+        pushLog(`${p.name} received ${fmt(totalDiv)} in investment dividends!`, 'cyan');
+      }
+    };
 
     // Step-by-step hopping movement
     for (let step = 0; step < total; step++) {
       if (sessionTokenRef.current !== mySession) return;
       p.pos = (p.pos + 1) % SPACES.length;
       if (p.pos === 0) {
-        p.cash += GO_SALARY;
-        playTone(soundMutedRef.current, 580, 0.12, 'triangle', 0.06);
-        pushLog(`${p.name} passed Sabon Zongo (GO) — collected ₦200,000!`, 'gold');
-
-        let totalDiv = 0;
-        for (const inv of INVESTMENTS) {
-          const units = p.investments?.[inv.id] || 0;
-          if (units > 0) {
-            const swing = 0.75 + Math.random() * 0.65;
-            totalDiv += Math.round(units * inv.unit * inv.baseYield * swing);
-          }
-        }
-        if (totalDiv > 0) {
-          p.cash += totalDiv;
-          pushLog(`${p.name} received ${fmt(totalDiv)} in investment dividends!`, 'cyan');
-        }
+        creditPassGo();
       }
       setHoppingPlayerId(p.id);
       setPlayers([...nextPlayers]);
-      await sleep(135);
+      await sleep(130);
     }
     setHoppingPlayerId(null);
     if (sessionTokenRef.current !== mySession) return;
 
-    // Resolve landing
-    const sp = SPACES[p.pos];
-    let matchStatus: 'playing' | 'finished' = 'playing';
-    let winnerName = '';
+    let sentToJailThisLanding = false;
 
-    const checkBankruptcyInline = () => {
-      if (p.cash < 0) {
-        p.bankrupt = true;
-        pushLog(`${p.name} went bankrupt and exited the market!`, 'red');
-        const alive = nextPlayers.filter((x) => !x.bankrupt);
-        if (alive.length === 1) {
-          const winner = alive[0];
-          const nw = calcNetWorth(winner, nextOwners);
-          matchStatus = 'finished';
-          winnerName = winner.name;
-          setGameActive(false);
-          setVictoryText(
-            `${winner.name} reigns supreme over Kano's markets & tech hubs with a Net Worth of ${fmt(
-              nw.total
-            )}!`
-          );
-          void recordVictory(winner, nextOwners, nextStats, s.isOnline);
-        }
-      }
-    };
-
-    if (sp.type === 'gotojail') {
-      p.pos = 6;
-      p.inJail = true;
-      p.jailTurns = 0;
-      playTone(soundMutedRef.current, 180, 0.25, 'sawtooth', 0.05);
-      pushLog(`${p.name} was sent to Kasuwa Tribunal!`, 'red');
-    } else if (sp.type === 'parking') {
-      if (nextPot > 0) {
-        p.cash += nextPot;
-        playTone(soundMutedRef.current, 660, 0.16, 'triangle', 0.06);
-        pushLog(`${p.name} won the Durbar Pot: ${fmt(nextPot)}!`, 'gold');
-        nextPot = 0;
-      } else {
-        pushLog(`${p.name} rested at Durbar Square.`, 'default');
-      }
-    } else if (sp.type === 'card' && sp.deck) {
-      const deckList = sp.deck === 'sarkin' ? SARKIN_CARDS : AMANA_CARDS;
-      const card = deckList[Math.floor(Math.random() * deckList.length)];
-      p.cash += card.cash;
-      if (card.toPot && card.cash < 0) {
-        nextPot += Math.abs(card.cash);
-      }
-      playTone(soundMutedRef.current, card.cash >= 0 ? 640 : 240, 0.16, 'triangle', 0.05);
-      pushLog(
-        `${p.name} drew "${card.title}" (${card.cash >= 0 ? '+' : ''}${fmtShort(card.cash)}).`,
-        card.cash >= 0 ? 'gold' : 'red'
-      );
-      if (!p.isAI) {
-        setDrawnCard({ deck: sp.deck, card });
-      }
-      checkBankruptcyInline();
-    } else if (sp.type === 'prop' && sp.price) {
+    const resolvePropertyLanding = (landedSpaceId: number) => {
+      const sp = SPACES[landedSpaceId];
+      if (!sp || sp.type !== 'prop' || !sp.price) return;
       const info = nextOwners[sp.id];
       if (!info) {
         if (p.isAI) {
           if (p.cash >= sp.price * 1.15) {
             p.cash -= sp.price;
-            nextOwners[sp.id] = { ownerId: p.id, level: 0, bashi: false, debt: 0 };
+            nextOwners[sp.id] = { ownerId: p.id, level: 0, bashi: false, debt: 0, mortgaged: false };
             nextStats.deals += 1;
-            playTone(soundMutedRef.current, 540, 0.14, 'triangle', 0.05);
+            playDealChime(soundMutedRef.current);
+            spawnFloat(sp.id, `-${fmtShort(sp.price)}`, 'gold');
             pushLog(`${p.name} bought ${sp.name} for ${fmt(sp.price)}.`, 'gold');
-          } else if (p.cash >= sp.price * 0.6) {
+          } else if (p.cash >= sp.price * 0.62) {
             const down = Math.round(sp.price * 0.5);
             p.cash -= down;
-            nextOwners[sp.id] = { ownerId: p.id, level: 0, bashi: true, debt: sp.price - down };
+            nextOwners[sp.id] = {
+              ownerId: p.id,
+              level: 0,
+              bashi: true,
+              debt: sp.price - down,
+              mortgaged: false,
+            };
             nextStats.deals += 1;
-            playTone(soundMutedRef.current, 460, 0.12, 'triangle', 0.05);
-            pushLog(
-              `${p.name} acquired ${sp.name} on Bashi (50% down: ${fmt(down)}).`,
-              'cyan'
-            );
+            playDealChime(soundMutedRef.current);
+            spawnFloat(sp.id, `BASHI -${fmtShort(down)}`, 'cyan');
+            pushLog(`${p.name} acquired ${sp.name} on Bashi (50% down: ${fmt(down)}).`, 'cyan');
+          } else {
+            // Classic Monopoly: passing on an unowned property sends it to Auction!
+            pendingAuctionSpaceId = sp.id;
+            pushLog(`${p.name} passed on ${sp.name} — sending to Kasuwa Auction!`, 'cyan');
           }
         } else {
           setTileModalState({ spaceId: sp.id, justLanded: true });
@@ -674,23 +1041,129 @@ export default function App() {
         if (owner && !owner.bankrupt) {
           if (info.bashi) {
             pushLog(`${sp.name} is on Bashi credit — rent is frozen!`, 'cyan');
+          } else if (info.mortgaged) {
+            pushLog(`${sp.name} is mortgaged — no rent owed!`, 'cyan');
           } else {
             const rent = calcRent(sp, info, nextOwners);
             p.cash -= rent;
             owner.cash += rent;
+            creditorForDebt = owner.id;
             playTone(soundMutedRef.current, 260, 0.14, 'triangle', 0.05);
+            spawnFloat(sp.id, `-${fmtShort(rent)}`, 'red');
             pushLog(`${p.name} paid ${fmt(rent)} rent to ${owner.name} at ${sp.name}.`, 'red');
-            checkBankruptcyInline();
           }
         }
       }
+    };
+
+    const sp = SPACES[p.pos];
+    if (sp.type === 'gotojail') {
+      p.pos = 6;
+      p.inJail = true;
+      p.jailTurns = 0;
+      sentToJailThisLanding = true;
+      playTone(soundMutedRef.current, 180, 0.25, 'sawtooth', 0.05);
+      spawnFloat(6, 'TRIBUNAL!', 'red');
+      pushLog(`${p.name} was sent to Kasuwa Tribunal!`, 'red');
+    } else if (sp.type === 'parking') {
+      if (nextPot > 0) {
+        const won = nextPot;
+        p.cash += won;
+        nextPot = 0;
+        playCoinChime(soundMutedRef.current);
+        spawnFloat(12, `+${fmtShort(won)}`, 'green');
+        spawnFloat('center', `POT +${fmtShort(won)}`, 'gold');
+        pushLog(`${p.name} won the Durbar Pot: ${fmt(won)}!`, 'gold');
+      } else {
+        pushLog(`${p.name} rested at Durbar Square.`, 'default');
+      }
+    } else if (sp.type === 'card' && sp.deck) {
+      const deckList = sp.deck === 'sarkin' ? SARKIN_CARDS : AMANA_CARDS;
+      const card = deckList[Math.floor(Math.random() * deckList.length)];
+      if (!p.isAI) {
+        setDrawnCard({ deck: sp.deck, card });
+      }
+      if (card.grantsJailFree) {
+        p.jailFreeCards = (p.jailFreeCards || 0) + 1;
+        playCoinChime(soundMutedRef.current);
+        spawnFloat(p.pos, '🎟️ PARDON!', 'cyan');
+        pushLog(`${p.name} drew "${card.title}" — gained a Royal Pardon Pass!`, 'cyan');
+      } else if (card.goToJail) {
+        p.pos = 6;
+        p.inJail = true;
+        p.jailTurns = 0;
+        sentToJailThisLanding = true;
+        playTone(soundMutedRef.current, 180, 0.25, 'sawtooth', 0.05);
+        spawnFloat(6, 'AUDIT JAIL!', 'red');
+        pushLog(`${p.name} drew "${card.title}" — sent to Tribunal!`, 'red');
+      } else if (typeof card.moveToSpaceId === 'number') {
+        const dest = card.moveToSpaceId;
+        if (dest <= p.pos) {
+          creditPassGo();
+        }
+        p.pos = dest;
+        setPlayers([...nextPlayers]);
+        spawnFloat(dest, SPACES[dest].name.slice(0, 10), 'cyan');
+        pushLog(`${p.name} drew "${card.title}" and advanced to ${SPACES[dest].name}!`, 'gold');
+        resolvePropertyLanding(dest);
+      } else if (card.perStructureFee) {
+        let levels = 0;
+        for (const info of Object.values(nextOwners)) {
+          if (info.ownerId === p.id) levels += info.level || 0;
+        }
+        const fee = levels * card.perStructureFee;
+        if (fee > 0) {
+          p.cash -= fee;
+          nextPot += fee;
+          playTone(soundMutedRef.current, 240, 0.16, 'triangle', 0.05);
+          spawnFloat(p.pos, `-${fmtShort(fee)}`, 'red');
+          pushLog(`${p.name} paid ${fmt(fee)} in stall renovation fees (${levels} levels).`, 'red');
+        } else {
+          pushLog(`${p.name} drew "${card.title}" — no structures built yet, ₦0 fee!`, 'green');
+        }
+      } else {
+        p.cash += card.cash;
+        if (card.toPot && card.cash < 0) {
+          nextPot += Math.abs(card.cash);
+        }
+        if (card.cash >= 0) {
+          playCoinChime(soundMutedRef.current);
+          spawnFloat(p.pos, `+${fmtShort(card.cash)}`, 'green');
+        } else {
+          playTone(soundMutedRef.current, 240, 0.16, 'triangle', 0.05);
+          spawnFloat(p.pos, `-${fmtShort(Math.abs(card.cash))}`, 'red');
+        }
+        pushLog(
+          `${p.name} drew "${card.title}" (${card.cash >= 0 ? '+' : ''}${fmtShort(card.cash)}).`,
+          card.cash >= 0 ? 'gold' : 'red'
+        );
+      }
+    } else if (sp.type === 'prop') {
+      resolvePropertyLanding(sp.id);
     }
 
-    // AI opportunistic debt settlement / building upgrade / investment
-    if (p.isAI && !p.bankrupt && matchStatus === 'playing') {
+    // Handle AI bankruptcy (with auto-liquidation rescue first!) vs Human Debt Settlement Rescue
+    if (p.cash < 0) {
+      if (p.isAI) {
+        autoLiquidateAi(p, nextOwners, pushLog);
+        if (p.cash < 0) {
+          settleBankruptAssets(p, creditorForDebt, nextPlayers, nextOwners, pushLog);
+        }
+      } else {
+        setLastCreditorId(creditorForDebt);
+        pushLog(
+          `${p.name} has a negative balance (${fmt(p.cash)})! Mortgage hubs or sell Shagos to stay solvent.`,
+          'red'
+        );
+      }
+    }
+
+    // AI opportunistic debt settlement / unmortgage / even building upgrade
+    if (p.isAI && !p.bankrupt) {
       for (const [sidStr, info] of Object.entries(nextOwners)) {
         const sid = Number(sidStr);
         const propSp = SPACES[sid];
+        if (!propSp) continue;
         if (info.ownerId === p.id && info.bashi && p.cash > info.debt + 180000) {
           p.cash -= info.debt;
           info.debt = 0;
@@ -698,16 +1171,24 @@ export default function App() {
           pushLog(`${p.name} cleared Bashi debt on ${propSp.name}.`, 'green');
           break;
         }
+        if (info.ownerId === p.id && info.mortgaged) {
+          const redeem = getUnmortgageCost(propSp);
+          if (p.cash > redeem + 200000) {
+            p.cash -= redeem;
+            info.mortgaged = false;
+            pushLog(`${p.name} redeemed mortgage on ${propSp.name}.`, 'green');
+            break;
+          }
+        }
         if (
           info.ownerId === p.id &&
-          !info.bashi &&
-          info.level < 3 &&
-          propSp?.buildCost &&
-          hasFullGroup(p.id, propSp.group, nextOwners) &&
+          propSp.buildCost &&
+          canBuildEvenly(sid, p.id, nextOwners) &&
           p.cash > propSp.buildCost + 240000
         ) {
           p.cash -= propSp.buildCost;
           info.level += 1;
+          spawnFloat(sid, `LV ${info.level}!`, 'cyan');
           pushLog(`${p.name} upgraded ${propSp.name} to Level ${info.level}!`, 'cyan');
           break;
         }
@@ -719,29 +1200,51 @@ export default function App() {
       nextStats.highestNet = activeNet;
     }
 
+    // Determine whether player gets a Doubles Bonus Roll!
+    const earnedBonusRoll =
+      isDoubles && !escapedJailOnDoubles && !sentToJailThisLanding && !p.bankrupt && p.cash >= 0;
+    const nextHasRolled = !earnedBonusRoll;
+    if (earnedBonusRoll) {
+      spawnFloat('center', 'DOUBLES! ROLL AGAIN', 'cyan');
+    }
+
     setPlayers([...nextPlayers]);
     setOwners({ ...nextOwners });
     setDurbarPot(nextPot);
     setSessionStats(nextStats);
-    setHasRolled(true);
+    setDoublesStreak(earnedBonusRoll ? nextDoublesStreak : 0);
+    setHasRolled(nextHasRolled);
     setIsBusy(false);
+
+    const victory = evaluateVictory(
+      nextPlayers,
+      nextOwners,
+      s.roundCount,
+      s.matchFormat,
+      nextStats,
+      s.isOnline
+    );
+
+    if (!victory.finished && pendingAuctionSpaceId !== null && !s.isOnline) {
+      startAuctionForSpace(pendingAuctionSpaceId, s.currentPlayerIdx);
+    }
 
     await syncOnlineIfNeeded({
       players: nextPlayers,
       owners: nextOwners,
       durbarPot: nextPot,
       currentPlayerIdx: s.currentPlayerIdx,
-      hasRolled: true,
+      hasRolled: nextHasRolled,
       lastDice: diceTuple,
       logs: nextLogs,
-      status: matchStatus,
-      winnerName,
+      status: victory.finished ? 'finished' : 'playing',
+      winnerName: victory.winnerName,
     });
-  }, [pushSnapshot, recordVictory, syncOnlineIfNeeded]);
+  }, [evaluateVictory, pushSnapshot, spawnFloat, startAuctionForSpace, syncOnlineIfNeeded]);
 
-  // Automatic AI turn orchestration
+  // Automatic AI turn orchestration (paused whenever auction or incoming trade is active)
   useEffect(() => {
-    if (!gameActive || isPaused || isBusy || isOnline) return;
+    if (!gameActive || isPaused || isBusy || isOnline || auction || pendingTrade) return;
     const active = players[currentPlayerIdx];
     if (!active || !active.isAI || active.bankrupt) return;
 
@@ -751,12 +1254,83 @@ export default function App() {
       } else {
         void endTurn();
       }
-    }, hasRolled ? 700 : 600);
+    }, hasRolled ? 720 : 620);
 
     return () => window.clearTimeout(timer);
-  }, [gameActive, isPaused, isBusy, isOnline, players, currentPlayerIdx, hasRolled, handleRollDice, endTurn]);
+  }, [
+    gameActive,
+    isPaused,
+    isBusy,
+    isOnline,
+    auction,
+    pendingTrade,
+    players,
+    currentPlayerIdx,
+    hasRolled,
+    handleRollDice,
+    endTurn,
+  ]);
 
-  // Property Actions
+  // Human Declare Bankruptcy (from Debt Settlement Banner)
+  const handleDeclareBankruptcy = useCallback(async () => {
+    const s = stateRef.current;
+    const active = s.players[s.currentPlayerIdx];
+    if (!active || active.isAI || active.bankrupt || active.cash >= 0) return;
+
+    const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
+    const nextOwners: Record<number, PropertyOwnership> = JSON.parse(JSON.stringify(s.owners));
+    let nextLogs = [...s.logs];
+    const pushLog = (msg: string, tone: LogTone = 'default') => {
+      nextLogs = [makeLog(msg, tone), ...nextLogs].slice(0, 35);
+    };
+
+    settleBankruptAssets(
+      nextPlayers[s.currentPlayerIdx],
+      s.lastCreditorId,
+      nextPlayers,
+      nextOwners,
+      pushLog
+    );
+
+    let nextIdx = s.currentPlayerIdx;
+    let tries = 0;
+    do {
+      nextIdx = (nextIdx + 1) % nextPlayers.length;
+      tries++;
+    } while (nextPlayers[nextIdx]?.bankrupt && tries <= nextPlayers.length);
+
+    setPlayers(nextPlayers);
+    setOwners(nextOwners);
+    setLogs(nextLogs);
+    setLastCreditorId(null);
+    setDoublesStreak(0);
+    setHasRolled(false);
+    setCurrentPlayerIdx(nextIdx);
+    setTileModalState({ spaceId: null, justLanded: false });
+
+    const victory = evaluateVictory(
+      nextPlayers,
+      nextOwners,
+      s.roundCount,
+      s.matchFormat,
+      s.sessionStats,
+      s.isOnline
+    );
+
+    await syncOnlineIfNeeded({
+      players: nextPlayers,
+      owners: nextOwners,
+      durbarPot: s.durbarPot,
+      currentPlayerIdx: nextIdx,
+      hasRolled: false,
+      lastDice: s.lastDice,
+      logs: nextLogs,
+      status: victory.finished ? 'finished' : 'playing',
+      winnerName: victory.winnerName,
+    });
+  }, [evaluateVictory, syncOnlineIfNeeded]);
+
+  // Property Actions: Buy, Bashi, Settle Bashi, Upgrade, Downgrade (Sell Level), Mortgage, Unmortgage
   const handleBuyProperty = useCallback(
     async (spaceId: number, onBashi: boolean) => {
       const s = stateRef.current;
@@ -773,8 +1347,15 @@ export default function App() {
         const down = Math.round(sp.price * 0.5);
         if (actor.cash < down) return;
         actor.cash -= down;
-        nextOwners[spaceId] = { ownerId: actor.id, level: 0, bashi: true, debt: sp.price - down };
-        playTone(soundMutedRef.current, 460, 0.12, 'triangle', 0.05);
+        nextOwners[spaceId] = {
+          ownerId: actor.id,
+          level: 0,
+          bashi: true,
+          debt: sp.price - down,
+          mortgaged: false,
+        };
+        playDealChime(soundMutedRef.current);
+        spawnFloat(spaceId, `BASHI -${fmtShort(down)}`, 'cyan');
         logEntry = makeLog(
           `${actor.name} acquired ${sp.name} on Bashi (50% down: ${fmt(down)}).`,
           'cyan'
@@ -782,17 +1363,28 @@ export default function App() {
       } else {
         if (actor.cash < sp.price) return;
         actor.cash -= sp.price;
-        nextOwners[spaceId] = { ownerId: actor.id, level: 0, bashi: false, debt: 0 };
-        playTone(soundMutedRef.current, 540, 0.14, 'triangle', 0.06);
+        nextOwners[spaceId] = { ownerId: actor.id, level: 0, bashi: false, debt: 0, mortgaged: false };
+        playDealChime(soundMutedRef.current);
+        spawnFloat(spaceId, `-${fmtShort(sp.price)}`, 'gold');
         logEntry = makeLog(`${actor.name} bought ${sp.name} for ${fmt(sp.price)}.`, 'gold');
       }
 
       const nextLogs = [logEntry, ...s.logs].slice(0, 35);
+      const nextStats = { ...s.sessionStats, deals: s.sessionStats.deals + 1 };
       setPlayers(nextPlayers);
       setOwners(nextOwners);
       setLogs(nextLogs);
-      setSessionStats((prev) => ({ ...prev, deals: prev.deals + 1 }));
+      setSessionStats(nextStats);
       setTileModalState({ spaceId: null, justLanded: false });
+
+      const victory = evaluateVictory(
+        nextPlayers,
+        nextOwners,
+        s.roundCount,
+        s.matchFormat,
+        nextStats,
+        s.isOnline
+      );
 
       await syncOnlineIfNeeded({
         players: nextPlayers,
@@ -802,9 +1394,11 @@ export default function App() {
         hasRolled: s.hasRolled,
         lastDice: s.lastDice,
         logs: nextLogs,
+        status: victory.finished ? 'finished' : 'playing',
+        winnerName: victory.winnerName,
       });
     },
-    [syncOnlineIfNeeded]
+    [evaluateVictory, spawnFloat, syncOnlineIfNeeded]
   );
 
   const handleSettleBashi = useCallback(
@@ -826,7 +1420,8 @@ export default function App() {
         ...s.logs,
       ].slice(0, 35);
 
-      playTone(soundMutedRef.current, 620, 0.12, 'triangle', 0.06);
+      playCoinChime(soundMutedRef.current);
+      spawnFloat(spaceId, 'SETTLED!', 'green');
       setPlayers(nextPlayers);
       setOwners(nextOwners);
       setLogs(nextLogs);
@@ -842,7 +1437,7 @@ export default function App() {
         logs: nextLogs,
       });
     },
-    [pushSnapshot, syncOnlineIfNeeded]
+    [pushSnapshot, spawnFloat, syncOnlineIfNeeded]
   );
 
   const handleUpgradeStructure = useCallback(
@@ -851,10 +1446,8 @@ export default function App() {
       const p = s.players[s.currentPlayerIdx];
       const sp = SPACES[spaceId];
       const info = s.owners[spaceId];
-      if (!p || !sp || !sp.buildCost || !info || info.ownerId !== p.id || info.level >= 3 || info.bashi) {
-        return;
-      }
-      if (!hasFullGroup(p.id, sp.group, s.owners) || p.cash < sp.buildCost) return;
+      if (!p || !sp || !sp.buildCost || !info || !canBuildEvenly(spaceId, p.id, s.owners)) return;
+      if (p.cash < sp.buildCost) return;
 
       pushSnapshot();
       const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
@@ -877,7 +1470,8 @@ export default function App() {
         ...s.logs,
       ].slice(0, 35);
 
-      playTone(soundMutedRef.current, 720, 0.15, 'triangle', 0.06);
+      playDealChime(soundMutedRef.current);
+      spawnFloat(spaceId, `LV ${nextLevel}!`, 'cyan');
       setPlayers(nextPlayers);
       setOwners(nextOwners);
       setLogs(nextLogs);
@@ -893,9 +1487,143 @@ export default function App() {
         logs: nextLogs,
       });
     },
-    [pushSnapshot, syncOnlineIfNeeded]
+    [pushSnapshot, spawnFloat, syncOnlineIfNeeded]
   );
 
+  const handleDowngradeStructure = useCallback(
+    async (spaceId: number) => {
+      const s = stateRef.current;
+      const p = s.players[s.currentPlayerIdx];
+      const sp = SPACES[spaceId];
+      const info = s.owners[spaceId];
+      if (!p || !sp || !info || !canSellEvenly(spaceId, p.id, s.owners)) return;
+
+      pushSnapshot();
+      const refund = getStructureRefund(sp);
+      const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
+      nextPlayers[s.currentPlayerIdx].cash += refund;
+      const nextOwners: Record<number, PropertyOwnership> = {
+        ...s.owners,
+        [spaceId]: { ...info, level: info.level - 1 },
+      };
+      const nextLogs = [
+        makeLog(`${p.name} sold 1 level at ${sp.name} for +${fmt(refund)}.`, 'gold'),
+        ...s.logs,
+      ].slice(0, 35);
+
+      playCoinChime(soundMutedRef.current);
+      spawnFloat(spaceId, `+${fmtShort(refund)}`, 'green');
+      setPlayers(nextPlayers);
+      setOwners(nextOwners);
+      setLogs(nextLogs);
+
+      await syncOnlineIfNeeded({
+        players: nextPlayers,
+        owners: nextOwners,
+        durbarPot: s.durbarPot,
+        currentPlayerIdx: s.currentPlayerIdx,
+        hasRolled: s.hasRolled,
+        lastDice: s.lastDice,
+        logs: nextLogs,
+      });
+    },
+    [pushSnapshot, spawnFloat, syncOnlineIfNeeded]
+  );
+
+  const handleMortgageProperty = useCallback(
+    async (spaceId: number) => {
+      const s = stateRef.current;
+      const p = s.players[s.currentPlayerIdx];
+      const sp = SPACES[spaceId];
+      const info = s.owners[spaceId];
+      if (
+        !p ||
+        !sp ||
+        !info ||
+        info.ownerId !== p.id ||
+        info.bashi ||
+        info.mortgaged ||
+        hasGroupBuildings(sp.group, s.owners)
+      ) {
+        return;
+      }
+
+      pushSnapshot();
+      const mortVal = getMortgageValue(sp);
+      const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
+      nextPlayers[s.currentPlayerIdx].cash += mortVal;
+      const nextOwners: Record<number, PropertyOwnership> = {
+        ...s.owners,
+        [spaceId]: { ...info, mortgaged: true },
+      };
+      const nextLogs = [
+        makeLog(`${p.name} mortgaged ${sp.name} for +${fmt(mortVal)}.`, 'gold'),
+        ...s.logs,
+      ].slice(0, 35);
+
+      playCoinChime(soundMutedRef.current);
+      spawnFloat(spaceId, `+${fmtShort(mortVal)}`, 'gold');
+      setPlayers(nextPlayers);
+      setOwners(nextOwners);
+      setLogs(nextLogs);
+      setTileModalState({ spaceId: null, justLanded: false });
+
+      await syncOnlineIfNeeded({
+        players: nextPlayers,
+        owners: nextOwners,
+        durbarPot: s.durbarPot,
+        currentPlayerIdx: s.currentPlayerIdx,
+        hasRolled: s.hasRolled,
+        lastDice: s.lastDice,
+        logs: nextLogs,
+      });
+    },
+    [pushSnapshot, spawnFloat, syncOnlineIfNeeded]
+  );
+
+  const handleUnmortgageProperty = useCallback(
+    async (spaceId: number) => {
+      const s = stateRef.current;
+      const p = s.players[s.currentPlayerIdx];
+      const sp = SPACES[spaceId];
+      const info = s.owners[spaceId];
+      if (!p || !sp || !info || info.ownerId !== p.id || !info.mortgaged) return;
+      const cost = getUnmortgageCost(sp);
+      if (p.cash < cost) return;
+
+      pushSnapshot();
+      const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
+      nextPlayers[s.currentPlayerIdx].cash -= cost;
+      const nextOwners: Record<number, PropertyOwnership> = {
+        ...s.owners,
+        [spaceId]: { ...info, mortgaged: false },
+      };
+      const nextLogs = [
+        makeLog(`${p.name} redeemed mortgage on ${sp.name} for ${fmt(cost)}.`, 'green'),
+        ...s.logs,
+      ].slice(0, 35);
+
+      playDealChime(soundMutedRef.current);
+      spawnFloat(spaceId, 'REDEEMED!', 'green');
+      setPlayers(nextPlayers);
+      setOwners(nextOwners);
+      setLogs(nextLogs);
+      setTileModalState({ spaceId: null, justLanded: false });
+
+      await syncOnlineIfNeeded({
+        players: nextPlayers,
+        owners: nextOwners,
+        durbarPot: s.durbarPot,
+        currentPlayerIdx: s.currentPlayerIdx,
+        hasRolled: s.hasRolled,
+        lastDice: s.lastDice,
+        logs: nextLogs,
+      });
+    },
+    [pushSnapshot, spawnFloat, syncOnlineIfNeeded]
+  );
+
+  // Tribunal Actions: Pay Fine or Use Royal Pardon Pass
   const handlePayTribunal = useCallback(async () => {
     const s = stateRef.current;
     const p = s.players[s.currentPlayerIdx];
@@ -915,6 +1643,7 @@ export default function App() {
     ].slice(0, 35);
 
     playTone(soundMutedRef.current, 420, 0.1, 'triangle', 0.05);
+    spawnFloat(6, '-₦100k', 'gold');
     setPlayers(nextPlayers);
     setDurbarPot(nextPot);
     setLogs(nextLogs);
@@ -928,7 +1657,382 @@ export default function App() {
       lastDice: s.lastDice,
       logs: nextLogs,
     });
-  }, [pushSnapshot, syncOnlineIfNeeded]);
+  }, [pushSnapshot, spawnFloat, syncOnlineIfNeeded]);
+
+  const handleUseJailFree = useCallback(async () => {
+    const s = stateRef.current;
+    const p = s.players[s.currentPlayerIdx];
+    if (!p || !p.inJail || (p.jailFreeCards || 0) <= 0) return;
+    if (s.isOnline && p.id !== s.myPlayerId) return;
+
+    pushSnapshot();
+    const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
+    const actor = nextPlayers[s.currentPlayerIdx];
+    actor.jailFreeCards = (actor.jailFreeCards || 1) - 1;
+    actor.inJail = false;
+    actor.jailTurns = 0;
+    const nextLogs = [
+      makeLog(`${actor.name} presented a Royal Pardon Pass and walked free!`, 'cyan'),
+      ...s.logs,
+    ].slice(0, 35);
+
+    playCoinChime(soundMutedRef.current);
+    spawnFloat(6, 'PARDON FREE!', 'cyan');
+    setPlayers(nextPlayers);
+    setLogs(nextLogs);
+
+    await syncOnlineIfNeeded({
+      players: nextPlayers,
+      owners: s.owners,
+      durbarPot: s.durbarPot,
+      currentPlayerIdx: s.currentPlayerIdx,
+      hasRolled: s.hasRolled,
+      lastDice: s.lastDice,
+      logs: nextLogs,
+    });
+  }, [pushSnapshot, spawnFloat, syncOnlineIfNeeded]);
+
+  // Auction Bid & Pass Resolution
+  const advanceAuction = useCallback(
+    async (
+      nextPassed: number[],
+      nextHighestBid: number,
+      nextHighestBidderId: number | null,
+      prevIdx: number,
+      spaceId: number,
+      statusMessage: string
+    ) => {
+      const s = stateRef.current;
+      const alivePlayers = s.players.filter((pl) => !pl.bankrupt);
+      const remaining = alivePlayers.filter((pl) => !nextPassed.includes(pl.id));
+
+      // Finalize auction if everyone passed, or 1 bidder remains and holds the highest bid
+      const shouldFinalize =
+        remaining.length === 0 ||
+        (remaining.length === 1 && nextHighestBidderId !== null && remaining[0].id === nextHighestBidderId);
+
+      if (shouldFinalize) {
+        const sp = SPACES[spaceId];
+        setAuction(null);
+        if (nextHighestBidderId !== null && sp) {
+          const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
+          const winner = nextPlayers.find((pl) => pl.id === nextHighestBidderId);
+          if (winner && winner.cash >= nextHighestBid) {
+            winner.cash -= nextHighestBid;
+            const nextOwners: Record<number, PropertyOwnership> = {
+              ...s.owners,
+              [spaceId]: {
+                ownerId: winner.id,
+                level: 0,
+                bashi: false,
+                debt: 0,
+                mortgaged: false,
+              },
+            };
+            const nextLogs = [
+              makeLog(
+                `SOLD! ${winner.name} won ${sp.name} at Kasuwa Auction for ${fmt(nextHighestBid)}!`,
+                'gold'
+              ),
+              ...s.logs,
+            ].slice(0, 35);
+            const nextStats = { ...s.sessionStats, deals: s.sessionStats.deals + 1 };
+            playGavelStrike(soundMutedRef.current);
+            spawnFloat(spaceId, `SOLD ${fmtShort(nextHighestBid)}`, 'gold');
+            setPlayers(nextPlayers);
+            setOwners(nextOwners);
+            setLogs(nextLogs);
+            setSessionStats(nextStats);
+
+            const victory = evaluateVictory(
+              nextPlayers,
+              nextOwners,
+              s.roundCount,
+              s.matchFormat,
+              nextStats,
+              s.isOnline
+            );
+
+            await syncOnlineIfNeeded({
+              players: nextPlayers,
+              owners: nextOwners,
+              durbarPot: s.durbarPot,
+              currentPlayerIdx: s.currentPlayerIdx,
+              hasRolled: s.hasRolled,
+              lastDice: s.lastDice,
+              logs: nextLogs,
+              status: victory.finished ? 'finished' : 'playing',
+              winnerName: victory.winnerName,
+            });
+            return;
+          }
+        }
+        const noSaleLogs = [
+          makeLog(`No bids placed for ${sp?.name || 'property'} — remains on the market.`, 'default'),
+          ...s.logs,
+        ].slice(0, 35);
+        setLogs(noSaleLogs);
+        return;
+      }
+
+      // Find next active bidder clockwise
+      let nextIdx = prevIdx;
+      for (let i = 0; i < s.players.length; i++) {
+        nextIdx = (nextIdx + 1) % s.players.length;
+        const cand = s.players[nextIdx];
+        if (cand && !cand.bankrupt && !nextPassed.includes(cand.id)) {
+          break;
+        }
+      }
+
+      setAuction({
+        spaceId,
+        highestBid: nextHighestBid,
+        highestBidderId: nextHighestBidderId,
+        passedPlayerIds: nextPassed,
+        activeBidderIdx: nextIdx,
+        statusMessage,
+      });
+    },
+    [evaluateVictory, spawnFloat, syncOnlineIfNeeded]
+  );
+
+  const handleAuctionBid = useCallback(
+    (increment: number) => {
+      if (!auction) return;
+      const bidder = players[auction.activeBidderIdx];
+      if (!bidder) return;
+      const nextBid =
+        auction.highestBidderId === null
+          ? auction.highestBid + increment
+          : auction.highestBid + Math.max(20000, increment);
+      if (bidder.cash < nextBid) return;
+      playTone(soundMutedRef.current, 560, 0.08, 'triangle', 0.05);
+      void advanceAuction(
+        auction.passedPlayerIds,
+        nextBid,
+        bidder.id,
+        auction.activeBidderIdx,
+        auction.spaceId,
+        `${bidder.name} bid ${fmtShort(nextBid)}!`
+      );
+    },
+    [auction, players, advanceAuction]
+  );
+
+  const handleAuctionPass = useCallback(() => {
+    if (!auction) return;
+    const bidder = players[auction.activeBidderIdx];
+    if (!bidder) return;
+    const nextPassed = [...auction.passedPlayerIds, bidder.id];
+    playTone(soundMutedRef.current, 260, 0.08, 'sine', 0.04);
+    void advanceAuction(
+      nextPassed,
+      auction.highestBid,
+      auction.highestBidderId,
+      auction.activeBidderIdx,
+      auction.spaceId,
+      `${bidder.name} passed on the bidding.`
+    );
+  }, [auction, players, advanceAuction]);
+
+  // AI Auction Auto-Bidding Loop
+  useEffect(() => {
+    if (!auction) return;
+    const bidder = players[auction.activeBidderIdx];
+    if (!bidder || !bidder.isAI || bidder.bankrupt) return;
+
+    const timer = window.setTimeout(() => {
+      const maxBid = evaluateAiAuctionMaxBid(bidder, auction.spaceId, owners);
+      const minNeeded =
+        auction.highestBidderId === null ? auction.highestBid : auction.highestBid + 20000;
+      if (maxBid >= minNeeded && bidder.cash >= minNeeded && auction.highestBidderId !== bidder.id) {
+        handleAuctionBid(auction.highestBidderId === null ? 0 : 20000);
+      } else {
+        handleAuctionPass();
+      }
+    }, 620);
+
+    return () => window.clearTimeout(timer);
+  }, [auction, players, owners, handleAuctionBid, handleAuctionPass]);
+
+  // Execute Approved Trade Deal
+  const executeTradeDeal = useCallback(
+    async (offer: TradeOffer, noteMsg?: string) => {
+      const s = stateRef.current;
+      const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
+      const nextOwners: Record<number, PropertyOwnership> = JSON.parse(JSON.stringify(s.owners));
+      const from = nextPlayers.find((p) => p.id === offer.fromId);
+      const to = nextPlayers.find((p) => p.id === offer.toId);
+      if (!from || !to) return;
+
+      const offerPardons = offer.offerJailFree || 0;
+      const requestPardons = offer.requestJailFree || 0;
+
+      // Verify funds, pardons, and ownership are still valid
+      if (from.cash < offer.offerCash || to.cash < offer.requestCash) return;
+      if ((from.jailFreeCards || 0) < offerPardons || (to.jailFreeCards || 0) < requestPardons) return;
+      if (offer.offerPropIds.some((id) => nextOwners[id]?.ownerId !== from.id)) return;
+      if (offer.requestPropIds.some((id) => nextOwners[id]?.ownerId !== to.id)) return;
+
+      pushSnapshot();
+      from.cash = from.cash - offer.offerCash + offer.requestCash;
+      to.cash = to.cash - offer.requestCash + offer.offerCash;
+      from.jailFreeCards = (from.jailFreeCards || 0) - offerPardons + requestPardons;
+      to.jailFreeCards = (to.jailFreeCards || 0) - requestPardons + offerPardons;
+
+      for (const id of offer.offerPropIds) {
+        nextOwners[id] = { ...nextOwners[id], ownerId: to.id };
+      }
+      for (const id of offer.requestPropIds) {
+        nextOwners[id] = { ...nextOwners[id], ownerId: from.id };
+      }
+
+      const nextLogs = [
+        makeLog(
+          noteMsg ||
+            `DEAL CLOSED! ${from.name} & ${to.name} finalized a Round ${offer.round || 1} negotiation.`,
+          'green'
+        ),
+        ...s.logs,
+      ].slice(0, 35);
+      const nextStats = { ...s.sessionStats, deals: s.sessionStats.deals + 1 };
+
+      playDealChime(soundMutedRef.current);
+      spawnFloat('center', 'DEAL CLOSED!', 'green');
+      setPlayers(nextPlayers);
+      setOwners(nextOwners);
+      setLogs(nextLogs);
+      setSessionStats(nextStats);
+      setPendingTrade(null);
+      setCounterFrom(null);
+      setTradeOpen(false);
+      setTradeFeedback('');
+
+      const victory = evaluateVictory(
+        nextPlayers,
+        nextOwners,
+        s.roundCount,
+        s.matchFormat,
+        nextStats,
+        s.isOnline
+      );
+
+      await syncOnlineIfNeeded({
+        players: nextPlayers,
+        owners: nextOwners,
+        durbarPot: s.durbarPot,
+        currentPlayerIdx: s.currentPlayerIdx,
+        pendingTrade: null,
+        hasRolled: s.hasRolled,
+        lastDice: s.lastDice,
+        logs: nextLogs,
+        status: victory.finished ? 'finished' : 'playing',
+        winnerName: victory.winnerName,
+      });
+    },
+    [evaluateVictory, pushSnapshot, spawnFloat, syncOnlineIfNeeded]
+  );
+
+  // Multi-Round Deal Negotiation Proposal Handler (Supports AI Counter-Offers & PvP Counter-Offers!)
+  const handleProposeTrade = useCallback(
+    async (offer: TradeOffer) => {
+      const s = stateRef.current;
+      const target = s.players.find((p) => p.id === offer.toId);
+      if (!target) return;
+
+      if (target.isAI) {
+        const verdict = evaluateAiTrade(offer, s.players, s.owners);
+        if (verdict.status === 'accept') {
+          await executeTradeDeal(offer, verdict.reason);
+        } else if (verdict.status === 'counter' && verdict.counterOffer) {
+          // AI actively counters back! Open IncomingTradeModal so human can Accept, Counter Back, or Decline
+          playTone(soundMutedRef.current, 500, 0.12, 'triangle', 0.05);
+          setTradeOpen(false);
+          setCounterFrom(null);
+          setTradeFeedback('');
+          setPendingTrade(verdict.counterOffer);
+          setLogs((prev) =>
+            [
+              makeLog(
+                `${target.name} countered (Round ${verdict.counterOffer!.round || 2}) on the Negotiation Desk!`,
+                'cyan'
+              ),
+              ...prev,
+            ].slice(0, 35)
+          );
+        } else {
+          playTone(soundMutedRef.current, 230, 0.14, 'triangle', 0.045);
+          setTradeFeedback(verdict.reason);
+        }
+        return;
+      }
+
+      // Human-to-Human (Local Hotseat or Online Multiplayer)
+      setTradeOpen(false);
+      setCounterFrom(null);
+      setTradeFeedback('');
+      setPendingTrade(offer);
+
+      const sender = s.players.find((p) => p.id === offer.fromId);
+      const nextLogs = [
+        makeLog(
+          `${sender?.name || 'Trader'} sent a Round ${offer.round || 1} ${
+            (offer.round || 1) > 1 ? 'counter-offer' : 'trade offer'
+          } to ${target.name}.`,
+          'cyan'
+        ),
+        ...s.logs,
+      ].slice(0, 35);
+      setLogs(nextLogs);
+
+      await syncOnlineIfNeeded({
+        players: s.players,
+        owners: s.owners,
+        durbarPot: s.durbarPot,
+        currentPlayerIdx: s.currentPlayerIdx,
+        pendingTrade: offer,
+        hasRolled: s.hasRolled,
+        lastDice: s.lastDice,
+        logs: nextLogs,
+      });
+    },
+    [executeTradeDeal, syncOnlineIfNeeded]
+  );
+
+  const handleCounterIncomingTrade = useCallback((trade: TradeOffer) => {
+    setPendingTrade(null);
+    setCounterFrom(trade);
+    setTradeFeedback('');
+    setTradeOpen(true);
+  }, []);
+
+  const handleDeclineTrade = useCallback(async () => {
+    const s = stateRef.current;
+    const declined = s.pendingTrade;
+    setPendingTrade(null);
+    setCounterFrom(null);
+    if (!declined) return;
+
+    const to = s.players.find((p) => p.id === declined.toId);
+    const from = s.players.find((p) => p.id === declined.fromId);
+    const nextLogs = [
+      makeLog(`${to?.name || 'Trader'} walked away from ${from?.name || 'partner'}'s offer.`, 'default'),
+      ...s.logs,
+    ].slice(0, 35);
+    setLogs(nextLogs);
+
+    await syncOnlineIfNeeded({
+      players: s.players,
+      owners: s.owners,
+      durbarPot: s.durbarPot,
+      currentPlayerIdx: s.currentPlayerIdx,
+      pendingTrade: null,
+      hasRolled: s.hasRolled,
+      lastDice: s.lastDice,
+      logs: nextLogs,
+    });
+  }, [syncOnlineIfNeeded]);
 
   // Investment Actions
   const handleBuyInvestment = useCallback(
@@ -950,11 +2054,13 @@ export default function App() {
         makeLog(`${actor.name} staked 1 unit in ${inv.name}.`, 'cyan'),
         ...s.logs,
       ].slice(0, 35);
+      const nextStats = { ...s.sessionStats, deals: s.sessionStats.deals + 1 };
 
-      playTone(soundMutedRef.current, 680, 0.1, 'triangle', 0.05);
+      playDealChime(soundMutedRef.current);
+      spawnFloat('center', `STAKE -${fmtShort(inv.unit)}`, 'cyan');
       setPlayers(nextPlayers);
       setLogs(nextLogs);
-      setSessionStats((prev) => ({ ...prev, deals: prev.deals + 1 }));
+      setSessionStats(nextStats);
 
       await syncOnlineIfNeeded({
         players: nextPlayers,
@@ -966,7 +2072,7 @@ export default function App() {
         logs: nextLogs,
       });
     },
-    [pushSnapshot, syncOnlineIfNeeded]
+    [pushSnapshot, spawnFloat, syncOnlineIfNeeded]
   );
 
   const handleSellInvestment = useCallback(
@@ -988,7 +2094,8 @@ export default function App() {
         ...s.logs,
       ].slice(0, 35);
 
-      playTone(soundMutedRef.current, 460, 0.1, 'triangle', 0.05);
+      playCoinChime(soundMutedRef.current);
+      spawnFloat('center', `+${fmtShort(inv.unit)}`, 'green');
       setPlayers(nextPlayers);
       setLogs(nextLogs);
 
@@ -1002,7 +2109,7 @@ export default function App() {
         logs: nextLogs,
       });
     },
-    [pushSnapshot, syncOnlineIfNeeded]
+    [pushSnapshot, spawnFloat, syncOnlineIfNeeded]
   );
 
   // Online Multiplayer Handlers
@@ -1019,6 +2126,10 @@ export default function App() {
         setDurbarPot(docData.durbarPot || 0);
         setCurrentPlayerIdx(docData.currentPlayerIdx || 0);
         setHasRolled(Boolean(docData.hasRolled));
+        if (docData.matchFormat) setMatchFormat(docData.matchFormat);
+        setRoundCount(docData.turnCount || 0);
+        setPendingTrade(isTradeOffer(docData.pendingTrade) ? docData.pendingTrade : null);
+
         if (Array.isArray(docData.lastDice) && docData.lastDice.length === 2) {
           setLastDice([docData.lastDice[0], docData.lastDice[1]]);
         }
@@ -1084,11 +2195,12 @@ export default function App() {
         pos: 0,
         inJail: false,
         jailTurns: 0,
+        jailFreeCards: 0,
         bankrupt: false,
         isAI: false,
         investments: {},
       };
-      await createFirestoreRoom(code, authUser, hostPlayer);
+      await createFirestoreRoom(code, authUser, hostPlayer, matchFormat);
       setRoomCode(code);
       setIsOnline(true);
       setIsHost(true);
@@ -1099,7 +2211,7 @@ export default function App() {
     } finally {
       setOnlineBusy(false);
     }
-  }, [authUser, onlinePlayerName, p1AvatarId, p1ThemeId, attachRoomSubscription]);
+  }, [authUser, onlinePlayerName, p1AvatarId, p1ThemeId, matchFormat, attachRoomSubscription]);
 
   const handleJoinRoom = useCallback(async () => {
     if (!authUser) return;
@@ -1117,6 +2229,7 @@ export default function App() {
       setRoomCode(code);
       setIsOnline(true);
       setMyPlayerId(playerId);
+      setInvitedRoomCode(null);
       attachRoomSubscription(code, authUser.uid);
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : 'Unable to join room.');
@@ -1153,6 +2266,38 @@ export default function App() {
     }
   }, [roomCode]);
 
+  const handleCopyInviteLink = useCallback(async () => {
+    if (!roomCode) return;
+    try {
+      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // Fallback ignored
+    }
+  }, [roomCode]);
+
+  // Quick Rematch CTA (Local instant replay or Online fresh rematch room)
+  const handleQuickRematch = useCallback(async () => {
+    setVictoryText(null);
+    if (!isOnline) {
+      startLocalGame();
+      return;
+    }
+    if (roomUnsubRef.current) {
+      roomUnsubRef.current();
+      roomUnsubRef.current = null;
+    }
+    setOnlineRoom(null);
+    setRoomCode(null);
+    setInitialLobbyTab('online');
+    setSetupOpen(true);
+    if (authUser) {
+      await handleCreateRoom();
+    }
+  }, [isOnline, startLocalGame, authUser, handleCreateRoom]);
+
   const handleOpenLeaderboard = useCallback(async () => {
     setLeaderboardOpen(true);
     const localList = loadLocalHof();
@@ -1185,11 +2330,24 @@ export default function App() {
       if (e.key === 'Escape') {
         if (tileModalState.spaceId !== null) setTileModalState({ spaceId: null, justLanded: false });
         else if (drawnCard) setDrawnCard(null);
-        else if (investOpen) setInvestOpen(false);
+        else if (tradeOpen) {
+          setTradeOpen(false);
+          setCounterFrom(null);
+        } else if (investOpen) setInvestOpen(false);
         else if (leaderboardOpen) setLeaderboardOpen(false);
         else if (rulesOpen) setRulesOpen(false);
         else if (gameActive && !setupOpen) setIsPaused((prev) => !prev);
-      } else if (e.key === ' ' && gameActive && !isPaused && !setupOpen && !tileModalState.spaceId && !drawnCard) {
+      } else if (
+        e.key === ' ' &&
+        gameActive &&
+        !isPaused &&
+        !setupOpen &&
+        !tileModalState.spaceId &&
+        !drawnCard &&
+        !auction &&
+        !tradeOpen &&
+        !pendingTrade
+      ) {
         e.preventDefault();
         if (!hasRolled) void handleRollDice();
         else void endTurn();
@@ -1203,6 +2361,9 @@ export default function App() {
     setupOpen,
     tileModalState.spaceId,
     drawnCard,
+    auction,
+    tradeOpen,
+    pendingTrade,
     investOpen,
     leaderboardOpen,
     rulesOpen,
@@ -1213,24 +2374,56 @@ export default function App() {
 
   const activePlayer = players[currentPlayerIdx];
   const isMyTurn = !isOnline || (activePlayer ? activePlayer.id === myPlayerId : false);
-  const canUndo = !isOnline && gameActive && !isBusy && moveHistory.length > 0;
+  const canUndo = !isOnline && gameActive && !isBusy && !auction && moveHistory.length > 0;
+  const canOpenTrade = Boolean(
+    gameActive &&
+      activePlayer &&
+      !activePlayer.isAI &&
+      !activePlayer.bankrupt &&
+      isMyTurn &&
+      !isBusy &&
+      !auction &&
+      players.filter((p) => !p.bankrupt).length >= 2
+  );
+
+  // In online mode, only show IncomingTradeModal to the target player; in local mode, show to recipient
+  const visibleIncomingTrade =
+    pendingTrade && (!isOnline || pendingTrade.toId === myPlayerId) ? pendingTrade : null;
+
+  // Mobile thumb-dock readiness
+  const mobileInDebt = Boolean(
+    gameActive &&
+      activePlayer &&
+      !activePlayer.isAI &&
+      !activePlayer.bankrupt &&
+      activePlayer.cash < 0 &&
+      isMyTurn
+  );
+  const mobileCanAct = Boolean(
+    gameActive && activePlayer && !activePlayer.isAI && !activePlayer.bankrupt && isMyTurn && !mobileInDebt
+  );
+  const mobileHasPardon = Boolean(activePlayer && (activePlayer.jailFreeCards || 0) > 0);
 
   return (
     <div className="min-h-[100dvh] flex flex-col overflow-x-hidden">
-      {/* ================= TOP BAR (3-ZONE CONTRACT) ================= */}
-      <header className="sticky top-0 z-30 bg-[#081521]/94 backdrop-blur-md border-b border-[#d4af37]/30 px-3 sm:px-6 h-14 flex items-center">
-        <div className="w-full max-w-[1440px] mx-auto flex items-center justify-between gap-3 sm:gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
+      {/* ================= TOP BAR (DESKTOP 3-ZONE / MOBILE COMPACT APP BAR) ================= */}
+      <header className="sticky top-0 z-30 bg-[#081521]/95 backdrop-blur-md border-b border-[#d4af37]/30 px-3 sm:px-6 h-12 lg:h-14 flex items-center">
+        <div className="w-full max-w-[1440px] mx-auto flex items-center justify-between gap-2 lg:gap-8">
           <button
             type="button"
             onClick={() => setSetupOpen(true)}
-            className="font-royal text-sm sm:text-lg font-extrabold tracking-wide text-[#f2d06b] whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] flex items-center"
+            className="font-royal text-sm sm:text-lg font-extrabold tracking-wide text-[#f2d06b] whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] flex items-center gap-2"
           >
-            KANOPOLY 3D
+            <span>KANOPOLY 3D</span>
+            {isOnline && roomCode && (
+              <span className="lg:hidden font-mono-num text-[11px] font-bold text-[#a5f3fc] bg-[#0e3a4d] border border-[#00e5ff]/40 px-1.5 py-0.5 rounded-md">
+                {roomCode}
+              </span>
+            )}
           </button>
 
-          {/* Zone 2: Clean Single-Line Nav Links */}
-          <nav className="flex items-center gap-3 sm:gap-7 text-xs sm:text-sm font-semibold text-[#e7dcc5]/85">
+          {/* Desktop Center Nav */}
+          <nav className="hidden lg:flex items-center gap-7 text-sm font-semibold text-[#e7dcc5]/85">
             <button
               type="button"
               onClick={handleOpenLeaderboard}
@@ -1254,24 +2447,76 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Primary Action */}
-          <div className="shrink-0">
+          {/* Desktop Right CTA */}
+          <div className="hidden lg:block shrink-0">
             <button
               type="button"
               onClick={() => setInvestOpen(true)}
-              className="btn-cyan px-3 sm:px-4 min-h-[38px] sm:min-h-[36px] rounded-lg text-xs whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-cyan px-4 min-h-[36px] rounded-lg text-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span className="sm:hidden">Invest</span>
-              <span className="hidden sm:inline">Invest Exchange</span>
+              Invest Exchange
+            </button>
+          </div>
+
+          {/* Mobile Compact Utility Icons (replaces desktop second toolbar) */}
+          <div className="flex lg:hidden items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIs3D((prev) => !prev)}
+              aria-label="Toggle 3D or 2D view"
+              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] px-2 rounded-lg text-[11px] font-bold bg-[#132940] border border-[#06b6d4]/45 text-[#a5f3fc] cursor-pointer"
+            >
+              {is3D ? '3D' : '2D'}
+            </button>
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              aria-label="Undo last move"
+              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg bg-[#132940] border border-[#d4af37]/30 text-[#f2d06b] disabled:opacity-30 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenLeaderboard}
+              aria-label="Leaderboard"
+              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg bg-[#132940] border border-[#d4af37]/30 text-[#f2d06b] cursor-pointer"
+            >
+              <Trophy className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setRulesOpen(true)}
+              aria-label="Rules"
+              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg bg-[#132940] border border-[#d4af37]/30 text-[#e7dcc5] cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSoundMuted((prev) => !prev)}
+              aria-label={soundMuted ? 'Unmute audio' : 'Mute audio'}
+              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg bg-[#132940] border border-[#d4af37]/30 text-[#f8f2e4] cursor-pointer"
+            >
+              {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => (gameActive ? setIsPaused((prev) => !prev) : setSetupOpen(true))}
+              aria-label={gameActive ? 'Pause or Lobby' : 'Open Lobby'}
+              className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg bg-[#132940] border border-[#d4af37]/45 text-[#f2d06b] cursor-pointer"
+            >
+              <Pause className="w-4 h-4" />
             </button>
           </div>
         </div>
       </header>
 
-      {/* ================= WORKSPACE CONTROLS BAR ================= */}
-      <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3">
+      {/* ================= DESKTOP WORKSPACE CONTROLS BAR (HIDDEN ON MOBILE APP VIEW) ================= */}
+      <div className="hidden lg:block w-full max-w-[1440px] mx-auto px-6 pt-3">
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
-          <div className="hidden sm:flex items-center gap-2 text-xs text-[#e7dcc5]/75 min-w-0">
+          <div className="flex items-center gap-2 text-xs text-[#e7dcc5]/75 min-w-0">
             <span className="truncate">Kano Market, Tech &amp; Culture</span>
             {isOnline && roomCode && (
               <>
@@ -1283,99 +2528,114 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full sm:w-auto justify-between sm:justify-end">
-            {isOnline && roomCode && (
-              <span className="sm:hidden font-mono-num text-xs font-bold text-[#a5f3fc] whitespace-nowrap shrink-0 pr-1">
-                Room {roomCode}
-              </span>
-            )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCounterFrom(null);
+                setTradeFeedback('');
+                setTradeOpen(true);
+              }}
+              disabled={!canOpenTrade}
+              title="Open Kasuwa Negotiation Desk"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#d4af37]/50 text-[#f2d06b] hover:border-[#f2d06b] disabled:opacity-35 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>Negotiate</span>
+            </button>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={!canUndo}
-                title="Undo last move"
-                className="inline-flex items-center gap-1.5 px-2.5 min-h-[40px] sm:min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#d4af37]/35 text-[#f2d06b] hover:border-[#d4af37] disabled:opacity-35 transition whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Undo</span>
-              </button>
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              title="Undo last move"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#d4af37]/35 text-[#f2d06b] hover:border-[#d4af37] disabled:opacity-35 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Undo</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setIs3D((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-2.5 min-h-[40px] sm:min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#06b6d4]/50 text-[#a5f3fc] hover:bg-[#0e7490]/35 transition whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Box className="w-3.5 h-3.5" />
-                <span>{is3D ? '3D' : '2D'}</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => setIs3D((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#06b6d4]/50 text-[#a5f3fc] hover:bg-[#0e7490]/35 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span>{is3D ? '3D' : '2D'}</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setIs3D(true);
-                  setCamRotX(window.innerWidth < 640 ? 20 : 32);
-                  setCamRotZ(0);
-                }}
-                title="Reset 3D Camera Angle"
-                className="inline-flex items-center gap-1.5 px-2.5 min-h-[40px] sm:min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#d4af37]/35 text-[#f2d06b] hover:border-[#d4af37] transition whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Crosshair className="w-3.5 h-3.5" />
-                <span>Reset</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIs3D(true);
+                setCamRotX(32);
+                setCamRotZ(0);
+              }}
+              title="Reset 3D Camera Angle"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#d4af37]/35 text-[#f2d06b] hover:border-[#d4af37] transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => gameActive && setIsPaused((prev) => !prev)}
-                disabled={!gameActive}
-                title="Pause Game"
-                className="inline-flex items-center gap-1.5 px-2.5 min-h-[40px] sm:min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#d4af37]/35 text-[#e7dcc5] hover:border-[#d4af37] disabled:opacity-35 transition whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Pause className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Pause</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => gameActive && setIsPaused((prev) => !prev)}
+              disabled={!gameActive}
+              title="Pause Game"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg text-xs font-semibold bg-[#132940] border border-[#d4af37]/35 text-[#e7dcc5] hover:border-[#d4af37] disabled:opacity-35 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Pause className="w-3.5 h-3.5" />
+              <span>Pause</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setSoundMuted((prev) => !prev)}
-                aria-label={soundMuted ? 'Unmute audio' : 'Mute audio'}
-                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] rounded-lg bg-[#132940] border border-[#d4af37]/35 hover:border-[#d4af37] text-[#f8f2e4] transition shrink-0 cursor-pointer"
-              >
-                {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setSoundMuted((prev) => !prev)}
+              aria-label={soundMuted ? 'Unmute audio' : 'Mute audio'}
+              className="inline-flex items-center justify-center min-w-[34px] min-h-[34px] rounded-lg bg-[#132940] border border-[#d4af37]/35 hover:border-[#d4af37] text-[#f8f2e4] transition shrink-0 cursor-pointer"
+            >
+              {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
           </div>
         </div>
       </div>
 
       {/* ================= MAIN GAME LAYOUT ================= */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-2 sm:px-6 py-2.5 sm:py-3 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-        <Board3D
-          players={players}
-          owners={owners}
-          currentPlayerIdx={currentPlayerIdx}
-          durbarPot={durbarPot}
-          lastDice={lastDice}
-          isSpinningDice={isSpinningDice}
-          diceSpinSeed={diceSpinSeed}
-          hoppingPlayerId={hoppingPlayerId}
-          gameActive={gameActive}
-          hasRolled={hasRolled}
-          isBusy={isBusy}
-          isMyTurn={isMyTurn}
-          is3D={is3D}
-          camRotX={camRotX}
-          camRotZ={camRotZ}
-          onOrbitChange={(rx, rz) => {
-            setCamRotX(rx);
-            setCamRotZ(rz);
-          }}
-          onTileClick={(spaceId) => setTileModalState({ spaceId, justLanded: false })}
-          onRoll={() => void handleRollDice()}
-          onEndTurn={() => void endTurn()}
-          onPayTribunal={() => void handlePayTribunal()}
-        />
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-2 sm:px-6 pt-2 pb-[138px] lg:py-3 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+        <div className={`${mobileSection === 'board' ? 'block' : 'hidden lg:block'} lg:col-span-8`}>
+          <Board3D
+            players={players}
+            owners={owners}
+            currentPlayerIdx={currentPlayerIdx}
+            durbarPot={durbarPot}
+            lastDice={lastDice}
+            isSpinningDice={isSpinningDice}
+            diceSpinSeed={diceSpinSeed}
+            hoppingPlayerId={hoppingPlayerId}
+            floatingEffects={floatingEffects}
+            matchFormat={matchFormat}
+            roundCount={roundCount}
+            doublesStreak={doublesStreak}
+            gameActive={gameActive}
+            hasRolled={hasRolled}
+            isBusy={isBusy}
+            isMyTurn={isMyTurn}
+            is3D={is3D}
+            camRotX={camRotX}
+            camRotZ={camRotZ}
+            onOrbitChange={(rx, rz) => {
+              setCamRotX(rx);
+              setCamRotZ(rz);
+            }}
+            onTileClick={(spaceId) => setTileModalState({ spaceId, justLanded: false })}
+            onRoll={() => void handleRollDice()}
+            onEndTurn={() => void endTurn()}
+            onPayTribunal={() => void handlePayTribunal()}
+            onUseJailFree={() => void handleUseJailFree()}
+            onDeclareBankruptcy={() => void handleDeclareBankruptcy()}
+          />
+        </div>
 
         <KasuwaSidebar
           players={players}
@@ -1384,9 +2644,162 @@ export default function App() {
           isOnline={isOnline}
           roomCode={roomCode}
           logs={logs}
+          mobileSection={mobileSection}
           onOpenInvest={() => setInvestOpen(true)}
+          onOpenTrade={() => {
+            setCounterFrom(null);
+            setTradeFeedback('');
+            setTradeOpen(true);
+          }}
+          canTrade={canOpenTrade}
         />
       </main>
+
+      {/* ================= FIXED MOBILE APP BOTTOM DOCK (< 1024px) ================= */}
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#081521]/96 backdrop-blur-md border-t border-[#d4af37]/35">
+        {/* Thumb-Zone Turn Action Strip */}
+        <div className="px-3 py-2 flex items-center justify-between gap-2 border-b border-white/10">
+          {activePlayer ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="w-8 h-8 rounded-full flex items-center justify-center text-sm border-2 shrink-0"
+                style={{
+                  background: activePlayer.token.gradient || activePlayer.token.color,
+                  borderColor: activePlayer.token.ringColor || '#ffffff',
+                }}
+              >
+                {activePlayer.token.emoji}
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">{activePlayer.name}</div>
+                <div
+                  className={`text-[11px] font-mono-num font-bold ${
+                    activePlayer.cash < 0 ? 'text-[#f87171]' : 'text-[#f2d06b]'
+                  }`}
+                >
+                  {fmtShort(activePlayer.cash)}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSetupOpen(true)}
+              className="text-xs font-bold text-[#f2d06b] cursor-pointer"
+            >
+              Tap to launch match
+            </button>
+          )}
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {mobileCanAct && !hasRolled && activePlayer?.inJail && mobileHasPardon && (
+              <button
+                type="button"
+                onClick={() => void handleUseJailFree()}
+                disabled={isBusy}
+                className="min-h-[42px] px-2.5 rounded-xl text-[11px] font-bold bg-[#0e3a4d] border border-[#00e5ff] text-[#a5f3fc] whitespace-nowrap cursor-pointer"
+              >
+                🎟️ Pardon
+              </button>
+            )}
+            {mobileCanAct && !hasRolled && activePlayer?.inJail && activePlayer.cash >= 100000 && (
+              <button
+                type="button"
+                onClick={() => void handlePayTribunal()}
+                disabled={isBusy}
+                className="min-h-[42px] px-2.5 rounded-xl text-[11px] font-bold bg-[#1e3a5f] border border-[#f2d06b] text-[#f2d06b] whitespace-nowrap cursor-pointer"
+              >
+                Pay ₦100k
+              </button>
+            )}
+            {(!mobileCanAct || !hasRolled) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSection('board');
+                  void handleRollDice();
+                }}
+                disabled={!mobileCanAct || isBusy}
+                className="btn-gold min-h-[42px] px-4 rounded-xl text-xs tracking-wide whitespace-nowrap cursor-pointer"
+              >
+                {doublesStreak > 0 && !hasRolled ? 'Bonus Roll' : 'Roll Dice'}
+              </button>
+            )}
+            {mobileCanAct && hasRolled && (
+              <button
+                type="button"
+                onClick={() => void endTurn()}
+                disabled={isBusy}
+                className="btn-terracotta min-h-[42px] px-4 rounded-xl text-xs tracking-wide whitespace-nowrap cursor-pointer"
+              >
+                Next Turn
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 5-Tab Mobile Bottom Navigation */}
+        <nav
+          aria-label="Mobile game navigation"
+          className="grid grid-cols-5 px-1 pt-1 pb-[max(0.4rem,env(safe-area-inset-bottom))]"
+        >
+          <button
+            type="button"
+            onClick={() => setMobileSection('board')}
+            className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+              mobileSection === 'board' ? 'text-[#f2d06b]' : 'text-[#e7dcc5]/65'
+            }`}
+          >
+            <LayoutGrid className="w-4 h-4" />
+            <span>Board</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileSection('ledger')}
+            className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+              mobileSection === 'ledger' ? 'text-[#f2d06b]' : 'text-[#e7dcc5]/65'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Traders</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCounterFrom(null);
+              setTradeFeedback('');
+              setTradeOpen(true);
+            }}
+            disabled={!canOpenTrade}
+            className="min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-bold text-[#a5f3fc] disabled:opacity-35 transition cursor-pointer"
+          >
+            <ArrowLeftRight className="w-4 h-4" />
+            <span>Deals</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setInvestOpen(true)}
+            className="min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-bold text-[#22d3ee] transition cursor-pointer"
+          >
+            <TrendingUp className="w-4 h-4" />
+            <span>Invest</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileSection('feed')}
+            className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+              mobileSection === 'feed' ? 'text-[#f2d06b]' : 'text-[#e7dcc5]/65'
+            }`}
+          >
+            <ScrollText className="w-4 h-4" />
+            <span>Activity</span>
+          </button>
+        </nav>
+      </div>
 
       {/* ================= MODALS ================= */}
       <SetupModal
@@ -1407,6 +2820,10 @@ export default function App() {
         onP2ThemeChange={setP2ThemeId}
         localMode={localMode}
         onLocalModeChange={setLocalMode}
+        matchFormat={matchFormat}
+        onMatchFormatChange={setMatchFormat}
+        initialTab={initialLobbyTab}
+        invitedRoomCode={invitedRoomCode}
         onStartLocal={startLocalGame}
         authUser={authUser}
         authLoading={authLoading}
@@ -1425,6 +2842,8 @@ export default function App() {
         onStartOnlineMatch={() => void handleStartOnlineMatch()}
         onCopyCode={() => void handleCopyRoomCode()}
         copiedCode={copiedCode}
+        onCopyInviteLink={() => void handleCopyInviteLink()}
+        copiedLink={copiedLink}
       />
 
       <TileModal
@@ -1436,8 +2855,46 @@ export default function App() {
         isMyTurn={isMyTurn}
         onClose={() => setTileModalState({ spaceId: null, justLanded: false })}
         onBuy={(id, bashi) => void handleBuyProperty(id, bashi)}
+        onStartAuction={(id) => startAuctionForSpace(id)}
         onSettleBashi={(id) => void handleSettleBashi(id)}
         onUpgrade={(id) => void handleUpgradeStructure(id)}
+        onDowngrade={(id) => void handleDowngradeStructure(id)}
+        onMortgage={(id) => void handleMortgageProperty(id)}
+        onUnmortgage={(id) => void handleUnmortgageProperty(id)}
+      />
+
+      <AuctionModal
+        auction={auction}
+        players={players}
+        isOnline={isOnline}
+        myPlayerId={myPlayerId}
+        onBid={handleAuctionBid}
+        onPass={handleAuctionPass}
+      />
+
+      <TradeModal
+        open={tradeOpen}
+        activePlayer={activePlayer}
+        players={players}
+        owners={owners}
+        counterFrom={counterFrom}
+        feedback={tradeFeedback}
+        onClose={() => {
+          setTradeOpen(false);
+          setCounterFrom(null);
+          setTradeFeedback('');
+        }}
+        onProposeTrade={(offer) => void handleProposeTrade(offer)}
+      />
+
+      <IncomingTradeModal
+        trade={visibleIncomingTrade}
+        players={players}
+        onAccept={() => {
+          if (visibleIncomingTrade) void executeTradeDeal(visibleIncomingTrade);
+        }}
+        onCounter={handleCounterIncomingTrade}
+        onDecline={() => void handleDeclineTrade()}
       />
 
       <CardModal drawn={drawnCard} onClose={() => setDrawnCard(null)} />
@@ -1478,6 +2935,8 @@ export default function App() {
 
       <VictoryModal
         winnerText={victoryText}
+        isOnline={isOnline}
+        onQuickRematch={() => void handleQuickRematch()}
         onPlayAgain={() => {
           setVictoryText(null);
           setSetupOpen(true);
