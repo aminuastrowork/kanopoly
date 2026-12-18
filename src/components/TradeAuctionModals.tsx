@@ -51,17 +51,27 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({
   const minNextBid =
     auction.highestBidderId === null ? auction.highestBid : auction.highestBid + 20000;
 
+  const isStarting = auction.highestBidderId === null;
+
   return (
     <div className="fixed inset-0 z-50 bg-[#050d15]/88 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="fade-in w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-gradient-to-b from-[#16314f] to-[#0a1c2c] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden">
         <div
-          className="h-3"
+          className="px-4 py-2 flex items-center justify-between text-[11px] font-extrabold tracking-wider uppercase"
           style={{
             background: sp.flagship
               ? 'linear-gradient(90deg,#00e5ff,#1e3a5f,#00e5ff)'
               : grp?.color || '#d4af37',
           }}
-        />
+        >
+          <span className="inline-flex items-center gap-1.5 text-white drop-shadow">
+            <span className="w-2 h-2 rounded-full bg-[#fef08a] animate-ping" />
+            <span>{isStarting ? 'Live Bid Starting Now' : 'Live Bidding Active'}</span>
+          </span>
+          <span className="text-white/90 font-mono-num drop-shadow">
+            {fmtShort(auction.highestBid)}
+          </span>
+        </div>
 
         <div className="p-5 pb-safe space-y-4">
           <div className="flex items-start justify-between gap-3">
@@ -71,6 +81,7 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({
                 <span>Kasuwa Auction House</span>
               </div>
               <h3 className="font-royal text-xl font-extrabold text-[#f2d06b] mt-0.5">
+                {sp.emoji ? `${sp.emoji} ` : ''}
                 {sp.name}
               </h3>
               <p className="text-xs text-[#e7dcc5]/75">
@@ -78,10 +89,12 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({
               </p>
             </div>
             <div className="text-right font-mono-num">
-              <div className="text-[10px] font-sans text-[#e7dcc5]/65">Current Bid</div>
+              <div className="text-[10px] font-sans text-[#e7dcc5]/65">
+                {isStarting ? 'Opening Floor' : 'Highest Bid'}
+              </div>
               <div className="text-lg font-extrabold text-[#10b981]">{fmtShort(auction.highestBid)}</div>
               <div className="text-[11px] font-sans text-[#f2d06b]">
-                {highestBidder ? highestBidder.name : 'Opening Floor'}
+                {highestBidder ? highestBidder.name : 'No bids yet'}
               </div>
             </div>
           </div>
@@ -103,7 +116,7 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({
                     key={p.id}
                     className={`p-2.5 rounded-xl border flex items-center gap-2 transition ${
                       isTurn
-                        ? 'bg-[#1e3a5f] border-[#00e5ff]'
+                        ? 'bg-[#1e3a5f] border-[#00e5ff] shadow-[0_0_12px_rgba(0,229,255,0.25)]'
                         : isLeading
                           ? 'bg-[#132c45] border-[#d4af37]'
                           : 'bg-[#07131e]/70 border-white/10'
@@ -132,8 +145,8 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({
           {/* Human Bid Controls */}
           {canHumanBid ? (
             <div className="space-y-2.5">
-              <div className="text-xs text-center text-[#a5f3fc] font-semibold">
-                {activeBidder.name}&apos;s turn to bid (Cash: {fmtShort(activeBidder.cash)})
+              <div className="text-xs text-center text-[#a5f3fc] font-extrabold bg-[#0e3a4d]/60 border border-[#00e5ff]/40 rounded-lg py-1.5 px-2">
+                {activeBidder.name}&apos;s Turn to Bid · Cash {fmtShort(activeBidder.cash)}
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {[20000, 50000, 100000].map((inc) => {
@@ -168,7 +181,7 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({
             </div>
           ) : (
             <div className="text-center text-xs text-[#e7dcc5]/75 py-2">
-              Waiting for {activeBidder?.name || 'traders'} to bid...
+              Waiting for {activeBidder?.name || 'traders'} to place a bid...
             </div>
           )}
         </div>

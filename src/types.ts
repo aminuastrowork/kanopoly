@@ -194,6 +194,7 @@ export interface OnlineRoomDoc {
   matchFormat: MatchFormat;
   turnCount: number;
   pendingTrade: TradeOffer | Record<string, never>;
+  activeAuction?: AuctionState | Record<string, never>;
   players: Player[];
   owners: Record<string, PropertyOwnership>;
   durbarPot: number;

@@ -33,6 +33,7 @@ interface Board3DProps {
   doublesStreak: number;
   gameActive: boolean;
   hasRolled: boolean;
+  autoTurnSecondsLeft?: number | null;
   isBusy: boolean;
   isMyTurn: boolean;
   is3D: boolean;
@@ -99,6 +100,7 @@ export const Board3D: React.FC<Board3DProps> = ({
   doublesStreak,
   gameActive,
   hasRolled,
+  autoTurnSecondsLeft,
   isBusy,
   isMyTurn,
   is3D,
@@ -289,9 +291,11 @@ export const Board3D: React.FC<Board3DProps> = ({
                         type="button"
                         onClick={onEndTurn}
                         disabled={isBusy}
-                        className="btn-terracotta px-5 py-2 rounded-xl text-xs sm:text-sm tracking-wide whitespace-nowrap shrink-0 cursor-pointer"
+                        className="btn-terracotta px-5 py-2 rounded-xl text-xs sm:text-sm tracking-wide whitespace-nowrap shrink-0 cursor-pointer font-mono-num"
                       >
-                        Next Turn
+                        {autoTurnSecondsLeft !== null && autoTurnSecondsLeft !== undefined
+                          ? `Next Turn (${autoTurnSecondsLeft}s)`
+                          : 'Next Turn'}
                       </button>
                     )}
 

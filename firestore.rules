@@ -50,7 +50,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'roomCode', 'hostUid', 'memberUids', 'status', 'matchFormat', 'turnCount', 'pendingTrade',
-          'players', 'owners', 'durbarPot', 'currentPlayerIdx', 'hasRolled', 'lastDice', 'logs',
+          'activeAuction', 'players', 'owners', 'durbarPot', 'currentPlayerIdx', 'hasRolled', 'lastDice', 'logs',
           'winnerName', 'createdAt', 'updatedAt'
         ])
         && isValidRoomCode(data.roomCode)
@@ -70,6 +70,7 @@ service cloud.firestore {
         && data.turnCount <= 1000
         && data.pendingTrade is map
         && data.pendingTrade.size() <= 12
+        && (!('activeAuction' in data) || (data.activeAuction is map && data.activeAuction.size() <= 8))
         && data.players is list
         && data.players.size() >= 1
         && data.players.size() <= 4
@@ -126,7 +127,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'players', 'owners', 'durbarPot', 'currentPlayerIdx', 'turnCount', 'pendingTrade',
-          'hasRolled', 'lastDice', 'logs', 'status', 'winnerName', 'updatedAt'
+          'activeAuction', 'hasRolled', 'lastDice', 'logs', 'status', 'winnerName', 'updatedAt'
         ]);
     }
 

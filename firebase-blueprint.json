@@ -41,6 +41,10 @@
           "type": "object",
           "description": "Optional active player-to-player trade offer map (empty map when none pending)."
         },
+        "activeAuction": {
+          "type": "object",
+          "description": "Optional live property auction state map synced across room members (empty map when no auction is active)."
+        },
         "players": {
           "type": "array",
           "description": "Bounded list (1-4) of player state objects."

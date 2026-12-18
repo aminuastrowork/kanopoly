@@ -163,6 +163,7 @@ export async function createFirestoreRoom(
     matchFormat,
     turnCount: 0,
     pendingTrade: {},
+    activeAuction: {},
     players: [{ ...hostPlayer, uid: hostUser.uid }],
     owners: {},
     durbarPot: 0,
@@ -303,6 +304,7 @@ export async function pushFirestoreRoomState(
     currentPlayerIdx: number;
     turnCount: number;
     pendingTrade?: Record<string, unknown>;
+    activeAuction?: Record<string, unknown>;
     hasRolled: boolean;
     lastDice: [number, number];
     logs: LogEntry[];
@@ -326,6 +328,7 @@ export async function pushFirestoreRoomState(
       currentPlayerIdx: safeIdx,
       turnCount: Math.max(0, Math.min(1000, Math.trunc(state.turnCount || 0))),
       pendingTrade: state.pendingTrade || {},
+      activeAuction: state.activeAuction || {},
       hasRolled: Boolean(state.hasRolled),
       lastDice: [d1, d2],
       logs: sanitizeLogs(state.logs),

@@ -172,6 +172,19 @@ function isTradeOffer(obj: unknown): obj is TradeOffer {
   );
 }
 
+function isAuctionState(obj: unknown): obj is AuctionState {
+  return (
+    typeof obj === 'object' &&
+    obj !== null &&
+    'spaceId' in obj &&
+    'highestBid' in obj &&
+    'activeBidderIdx' in obj &&
+    typeof (obj as AuctionState).spaceId === 'number' &&
+    typeof (obj as AuctionState).highestBid === 'number' &&
+    typeof (obj as AuctionState).activeBidderIdx === 'number'
+  );
+}
+
 /** Attempt to liquidate AI assets (investments -> structures -> mortgages) to cover negative cash */
 function autoLiquidateAi(
   ai: Player,
@@ -311,6 +324,7 @@ export default function App() {
     () => boot.local?.lastCreditorId ?? null
   );
   const [isBusy, setIsBusy] = useState(false);
+  const [autoTurnSecondsLeft, setAutoTurnSecondsLeft] = useState<number | null>(null);
   const [gameActive, setGameActive] = useState(() => Boolean(boot.local));
   const [lastDice, setLastDice] = useState<[number, number]>(
     () => boot.local?.lastDice ?? [4, 3]
@@ -415,6 +429,7 @@ export default function App() {
   const sessionTokenRef = useRef(0);
   const roomUnsubRef = useRef<Unsubscribe | null>(null);
   const pendingOnlineRestoreRef = useRef<SavedOnlineSession | null>(boot.online);
+  const prevAuctionSpaceRef = useRef<number | null>(null);
   const soundMutedRef = useRef(soundMuted);
   soundMutedRef.current = soundMuted;
 
@@ -435,6 +450,7 @@ export default function App() {
     matchFormat,
     roundCount,
     pendingTrade,
+    auction,
     isOnline,
     roomCode,
     myPlayerId,
@@ -457,6 +473,7 @@ export default function App() {
     matchFormat,
     roundCount,
     pendingTrade,
+    auction,
     isOnline,
     roomCode,
     myPlayerId,
@@ -521,14 +538,20 @@ export default function App() {
       currentPlayerIdx: number;
       turnCount?: number;
       pendingTrade?: TradeOffer | null;
+      activeAuction?: AuctionState | null;
       hasRolled: boolean;
       lastDice: [number, number];
       logs: LogEntry[];
       status?: 'playing' | 'finished';
       winnerName?: string;
     }) => {
-      const { isOnline: onlineNow, roomCode: codeNow, roundCount: rc, pendingTrade: pt } =
-        stateRef.current;
+      const {
+        isOnline: onlineNow,
+        roomCode: codeNow,
+        roundCount: rc,
+        pendingTrade: pt,
+        auction: auc,
+      } = stateRef.current;
       if (!onlineNow || !codeNow) return;
       const tradeToWrite =
         overrides.pendingTrade === undefined
@@ -538,6 +561,14 @@ export default function App() {
           : overrides.pendingTrade
             ? (overrides.pendingTrade as unknown as Record<string, unknown>)
             : {};
+      const auctionToWrite =
+        overrides.activeAuction === undefined
+          ? auc
+            ? (auc as unknown as Record<string, unknown>)
+            : {}
+          : overrides.activeAuction
+            ? (overrides.activeAuction as unknown as Record<string, unknown>)
+            : {};
       try {
         await pushFirestoreRoomState(codeNow, {
           players: overrides.players,
@@ -546,6 +577,7 @@ export default function App() {
           currentPlayerIdx: overrides.currentPlayerIdx,
           turnCount: overrides.turnCount ?? rc,
           pendingTrade: tradeToWrite,
+          activeAuction: auctionToWrite,
           hasRolled: overrides.hasRolled,
           lastDice: overrides.lastDice,
           logs: overrides.logs,
@@ -877,7 +909,7 @@ export default function App() {
     });
   }, [evaluateVictory, syncOnlineIfNeeded]);
 
-  // Start Kasuwa Property Auction
+  // Start Kasuwa Property Auction (immediately opens live Bid popup for all players!)
   const startAuctionForSpace = useCallback(
     (spaceId: number, startIdx?: number) => {
       const s = stateRef.current;
@@ -887,18 +919,46 @@ export default function App() {
       const activeIds = s.players.filter((p) => !p.bankrupt);
       if (activeIds.length === 0) return;
       const idx = startIdx ?? s.currentPlayerIdx;
-      setTileModalState({ spaceId: null, justLanded: false });
-      playGavelStrike(soundMutedRef.current);
-      setAuction({
+
+      const nextAuction: AuctionState = {
         spaceId,
         highestBid: opening,
         highestBidderId: null,
         passedPlayerIds: [],
         activeBidderIdx: idx,
-        statusMessage: `Opening floor for ${sp.name} at ${fmtShort(opening)} — place your bids!`,
-      });
+        statusMessage: `Live bid started for ${sp.name} at ${fmtShort(opening)} — place your bids!`,
+      };
+
+      const nextLogs = [
+        makeLog(`🔨 LIVE BID STARTED! ${sp.name} opens at ${fmtShort(opening)}.`, 'cyan'),
+        ...s.logs,
+      ].slice(0, 35);
+
+      prevAuctionSpaceRef.current = spaceId;
+      setTileModalState({ spaceId: null, justLanded: false });
+      setInvestOpen(false);
+      setLeaderboardOpen(false);
+      setRulesOpen(false);
+      setMobileSection('board');
+      playGavelStrike(soundMutedRef.current);
+      spawnFloat('center', `🔨 BIDDING: ${sp.name}`, 'cyan');
+      setLogs(nextLogs);
+      setAuction(nextAuction);
+
+      if (s.isOnline) {
+        void syncOnlineIfNeeded({
+          players: s.players,
+          owners: s.owners,
+          durbarPot: s.durbarPot,
+          currentPlayerIdx: s.currentPlayerIdx,
+          activeAuction: nextAuction,
+          hasRolled: s.hasRolled,
+          lastDice: s.lastDice,
+          logs: nextLogs,
+        });
+      }
     },
-    []
+    [spawnFloat, syncOnlineIfNeeded]
   );
 
   // Core Roll & Turn Resolution (Full Classic Monopoly Rules!)
@@ -1351,6 +1411,71 @@ export default function App() {
     endTurn,
   ]);
 
+  // Automatic Human Turn Handoff: seamlessly passes turn once roll & any modal decision finish
+  useEffect(() => {
+    const active = players[currentPlayerIdx];
+    const isHumanTurnReadyToEnd = Boolean(
+      gameActive &&
+        !isPaused &&
+        !isBusy &&
+        hasRolled &&
+        !victoryText &&
+        active &&
+        !active.isAI &&
+        !active.bankrupt &&
+        active.cash >= 0 &&
+        (!isOnline || active.id === myPlayerId) &&
+        tileModalState.spaceId === null &&
+        !drawnCard &&
+        !auction &&
+        !tradeOpen &&
+        !pendingTrade &&
+        !investOpen &&
+        !setupOpen &&
+        !leaderboardOpen &&
+        !rulesOpen
+    );
+
+    if (!isHumanTurnReadyToEnd) {
+      setAutoTurnSecondsLeft(null);
+      return;
+    }
+
+    setAutoTurnSecondsLeft(2);
+    const tickTimer = window.setTimeout(() => {
+      setAutoTurnSecondsLeft(1);
+    }, 800);
+    const endTimer = window.setTimeout(() => {
+      setAutoTurnSecondsLeft(null);
+      void endTurn();
+    }, 1600);
+
+    return () => {
+      window.clearTimeout(tickTimer);
+      window.clearTimeout(endTimer);
+    };
+  }, [
+    gameActive,
+    isPaused,
+    isBusy,
+    hasRolled,
+    victoryText,
+    players,
+    currentPlayerIdx,
+    isOnline,
+    myPlayerId,
+    tileModalState.spaceId,
+    drawnCard,
+    auction,
+    tradeOpen,
+    pendingTrade,
+    investOpen,
+    setupOpen,
+    leaderboardOpen,
+    rulesOpen,
+    endTurn,
+  ]);
+
   // Human Declare Bankruptcy (from Debt Settlement Banner)
   const handleDeclareBankruptcy = useCallback(async () => {
     const s = stateRef.current;
@@ -1787,6 +1912,7 @@ export default function App() {
 
       if (shouldFinalize) {
         const sp = SPACES[spaceId];
+        prevAuctionSpaceRef.current = null;
         setAuction(null);
         if (nextHighestBidderId !== null && sp) {
           const nextPlayers: Player[] = JSON.parse(JSON.stringify(s.players));
@@ -1832,6 +1958,7 @@ export default function App() {
               owners: nextOwners,
               durbarPot: s.durbarPot,
               currentPlayerIdx: s.currentPlayerIdx,
+              activeAuction: null,
               hasRolled: s.hasRolled,
               lastDice: s.lastDice,
               logs: nextLogs,
@@ -1846,6 +1973,16 @@ export default function App() {
           ...s.logs,
         ].slice(0, 35);
         setLogs(noSaleLogs);
+        await syncOnlineIfNeeded({
+          players: s.players,
+          owners: s.owners,
+          durbarPot: s.durbarPot,
+          currentPlayerIdx: s.currentPlayerIdx,
+          activeAuction: null,
+          hasRolled: s.hasRolled,
+          lastDice: s.lastDice,
+          logs: noSaleLogs,
+        });
         return;
       }
 
@@ -1859,14 +1996,28 @@ export default function App() {
         }
       }
 
-      setAuction({
+      const nextAuctionState: AuctionState = {
         spaceId,
         highestBid: nextHighestBid,
         highestBidderId: nextHighestBidderId,
         passedPlayerIds: nextPassed,
         activeBidderIdx: nextIdx,
         statusMessage,
-      });
+      };
+      setAuction(nextAuctionState);
+
+      if (s.isOnline) {
+        await syncOnlineIfNeeded({
+          players: s.players,
+          owners: s.owners,
+          durbarPot: s.durbarPot,
+          currentPlayerIdx: s.currentPlayerIdx,
+          activeAuction: nextAuctionState,
+          hasRolled: s.hasRolled,
+          lastDice: s.lastDice,
+          logs: s.logs,
+        });
+      }
     },
     [evaluateVictory, spawnFloat, syncOnlineIfNeeded]
   );
@@ -1876,6 +2027,7 @@ export default function App() {
       if (!auction) return;
       const bidder = players[auction.activeBidderIdx];
       if (!bidder) return;
+      if (isOnline && bidder.id !== myPlayerId) return;
       const nextBid =
         auction.highestBidderId === null
           ? auction.highestBid + increment
@@ -1891,13 +2043,14 @@ export default function App() {
         `${bidder.name} bid ${fmtShort(nextBid)}!`
       );
     },
-    [auction, players, advanceAuction]
+    [auction, players, isOnline, myPlayerId, advanceAuction]
   );
 
   const handleAuctionPass = useCallback(() => {
     if (!auction) return;
     const bidder = players[auction.activeBidderIdx];
     if (!bidder) return;
+    if (isOnline && bidder.id !== myPlayerId) return;
     const nextPassed = [...auction.passedPlayerIds, bidder.id];
     playTone(soundMutedRef.current, 260, 0.08, 'sine', 0.04);
     void advanceAuction(
@@ -1908,7 +2061,7 @@ export default function App() {
       auction.spaceId,
       `${bidder.name} passed on the bidding.`
     );
-  }, [auction, players, advanceAuction]);
+  }, [auction, players, isOnline, myPlayerId, advanceAuction]);
 
   // AI Auction Auto-Bidding Loop
   useEffect(() => {
@@ -2259,6 +2412,22 @@ export default function App() {
         setRoundCount(docData.turnCount || 0);
         setPendingTrade(isTradeOffer(docData.pendingTrade) ? docData.pendingTrade : null);
 
+        const incomingAuction = isAuctionState(docData.activeAuction) ? docData.activeAuction : null;
+        if (incomingAuction && prevAuctionSpaceRef.current !== incomingAuction.spaceId) {
+          const sp = SPACES[incomingAuction.spaceId];
+          setTileModalState({ spaceId: null, justLanded: false });
+          setInvestOpen(false);
+          setLeaderboardOpen(false);
+          setRulesOpen(false);
+          setMobileSection('board');
+          playGavelStrike(soundMutedRef.current);
+          if (sp) {
+            spawnFloat('center', `🔨 BIDDING: ${sp.name}`, 'cyan');
+          }
+        }
+        prevAuctionSpaceRef.current = incomingAuction ? incomingAuction.spaceId : null;
+        setAuction(incomingAuction);
+
         if (Array.isArray(docData.lastDice) && docData.lastDice.length === 2) {
           setLastDice([docData.lastDice[0], docData.lastDice[1]]);
         }
@@ -2292,7 +2461,7 @@ export default function App() {
         setSetupOpen(true);
       }
     );
-  }, []);
+  }, [spawnFloat]);
 
   // Auto-reconnect to a saved Online Room once Firebase Auth restores the user
   useEffect(() => {
@@ -3021,6 +3190,7 @@ export default function App() {
             doublesStreak={doublesStreak}
             gameActive={gameActive}
             hasRolled={hasRolled}
+            autoTurnSecondsLeft={autoTurnSecondsLeft}
             isBusy={isBusy}
             isMyTurn={isMyTurn}
             is3D={is3D}
@@ -3144,9 +3314,11 @@ export default function App() {
                 type="button"
                 onClick={() => void endTurn()}
                 disabled={isBusy}
-                className="btn-terracotta min-h-[42px] px-4 rounded-xl text-xs tracking-wide whitespace-nowrap cursor-pointer"
+                className="btn-terracotta min-h-[42px] px-4 rounded-xl text-xs tracking-wide whitespace-nowrap cursor-pointer font-mono-num"
               >
-                Next Turn
+                {autoTurnSecondsLeft !== null
+                  ? `Next (${autoTurnSecondsLeft}s)`
+                  : 'Next Turn'}
               </button>
             )}
           </div>
@@ -3284,7 +3456,22 @@ export default function App() {
         owners={owners}
         currentPlayerIdx={currentPlayerIdx}
         isMyTurn={isMyTurn}
-        onClose={() => setTileModalState({ spaceId: null, justLanded: false })}
+        onClose={() => {
+          const sid = tileModalState.spaceId;
+          const shouldLaunchBid = Boolean(
+            tileModalState.justLanded &&
+              sid !== null &&
+              SPACES[sid]?.type === 'prop' &&
+              !owners[sid] &&
+              isMyTurn &&
+              activePlayer &&
+              !activePlayer.isAI
+          );
+          setTileModalState({ spaceId: null, justLanded: false });
+          if (shouldLaunchBid && sid !== null) {
+            startAuctionForSpace(sid);
+          }
+        }}
         onBuy={(id, bashi) => void handleBuyProperty(id, bashi)}
         onStartAuction={(id) => startAuctionForSpace(id)}
         onSettleBashi={(id) => void handleSettleBashi(id)}
