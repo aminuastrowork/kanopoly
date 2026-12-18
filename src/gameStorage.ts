@@ -14,6 +14,7 @@ const SAVED_SESSION_KEY = 'kanopoly_3d_saved_session_v1';
 const SAVED_PREFS_KEY = 'kanopoly_3d_prefs_v1';
 const SESSION_VERSION = 1;
 const ROOM_CODE_RE = /^[A-Z2-9]{4}$/;
+export const SESSION_IDLE_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes of inactivity
 
 export interface SavedLocalSession {
   version: typeof SESSION_VERSION;
@@ -100,39 +101,55 @@ function sanitizeSavedOwners(raw: unknown): Record<number, PropertyOwnership> {
   return out;
 }
 
-export function loadSavedSession(): SavedGameSession | null {
-  if (typeof window === 'undefined') return null;
+export function loadSavedSessionWithStatus(): {
+  session: SavedGameSession | null;
+  expired: boolean;
+} {
+  if (typeof window === 'undefined') return { session: null, expired: false };
   try {
     const raw = localStorage.getItem(SAVED_SESSION_KEY);
-    if (!raw) return null;
+    if (!raw) return { session: null, expired: false };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || parsed.version !== SESSION_VERSION) return null;
+    if (!parsed || parsed.version !== SESSION_VERSION) {
+      return { session: null, expired: false };
+    }
+
+    const savedAt = typeof parsed.savedAt === 'number' ? parsed.savedAt : 0;
+    if (!savedAt || Date.now() - savedAt > SESSION_IDLE_TIMEOUT_MS) {
+      clearSavedSession();
+      return { session: null, expired: true };
+    }
 
     if (parsed.mode === 'online') {
       const code = typeof parsed.roomCode === 'string' ? parsed.roomCode.trim().toUpperCase() : '';
       const uid = typeof parsed.uid === 'string' ? parsed.uid : '';
-      if (!ROOM_CODE_RE.test(code) || !uid) return null;
+      if (!ROOM_CODE_RE.test(code) || !uid) return { session: null, expired: false };
       return {
-        version: SESSION_VERSION,
-        savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
-        mode: 'online',
-        roomCode: code,
-        uid,
-        myPlayerId: typeof parsed.myPlayerId === 'number' ? parsed.myPlayerId : 0,
-        isHost: Boolean(parsed.isHost),
-        matchFormat:
-          parsed.matchFormat === 'quick15' || parsed.matchFormat === 'wealth4m'
-            ? parsed.matchFormat
-            : 'classic',
+        expired: false,
+        session: {
+          version: SESSION_VERSION,
+          savedAt,
+          mode: 'online',
+          roomCode: code,
+          uid,
+          myPlayerId: typeof parsed.myPlayerId === 'number' ? parsed.myPlayerId : 0,
+          isHost: Boolean(parsed.isHost),
+          matchFormat:
+            parsed.matchFormat === 'quick15' || parsed.matchFormat === 'wealth4m'
+              ? parsed.matchFormat
+              : 'classic',
+        },
       };
     }
 
     if (parsed.mode === 'local') {
       const players = parsed.players;
-      if (!Array.isArray(players) || players.length < 2 || players.length > 4) return null;
-      if (!players.every(isValidPlayer)) return null;
+      if (!Array.isArray(players) || players.length < 2 || players.length > 4) {
+        return { session: null, expired: false };
+      }
+      if (!players.every(isValidPlayer)) return { session: null, expired: false };
       const aliveCount = players.filter((p) => !p.bankrupt).length;
-      if (aliveCount < 2) return null;
+      if (aliveCount < 2) return { session: null, expired: false };
 
       const idx =
         typeof parsed.currentPlayerIdx === 'number' &&
@@ -156,51 +173,72 @@ export function loadSavedSession(): SavedGameSession | null {
       const rawStats = parsed.sessionStats as Partial<SessionStats> | undefined;
 
       return {
-        version: SESSION_VERSION,
-        savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
-        mode: 'local',
-        players,
-        owners: sanitizeSavedOwners(parsed.owners),
-        currentPlayerIdx: idx,
-        durbarPot: typeof parsed.durbarPot === 'number' ? Math.max(0, parsed.durbarPot) : 0,
-        hasRolled: Boolean(parsed.hasRolled),
-        doublesStreak: typeof parsed.doublesStreak === 'number' ? Math.max(0, parsed.doublesStreak) : 0,
-        lastCreditorId: typeof parsed.lastCreditorId === 'number' ? parsed.lastCreditorId : null,
-        lastDice,
-        logs: Array.isArray(parsed.logs) ? (parsed.logs as LogEntry[]).slice(0, 35) : [],
-        chatMessages: Array.isArray(parsed.chatMessages)
-          ? (parsed.chatMessages as ChatMessage[]).slice(-50)
-          : [],
-        sessionStats: {
-          turns: typeof rawStats?.turns === 'number' ? rawStats.turns : 0,
-          deals: typeof rawStats?.deals === 'number' ? rawStats.deals : 0,
-          highestNet: typeof rawStats?.highestNet === 'number' ? rawStats.highestNet : 1500000,
+        expired: false,
+        session: {
+          version: SESSION_VERSION,
+          savedAt,
+          mode: 'local',
+          players,
+          owners: sanitizeSavedOwners(parsed.owners),
+          currentPlayerIdx: idx,
+          durbarPot: typeof parsed.durbarPot === 'number' ? Math.max(0, parsed.durbarPot) : 0,
+          hasRolled: Boolean(parsed.hasRolled),
+          doublesStreak: typeof parsed.doublesStreak === 'number' ? Math.max(0, parsed.doublesStreak) : 0,
+          lastCreditorId: typeof parsed.lastCreditorId === 'number' ? parsed.lastCreditorId : null,
+          lastDice,
+          logs: Array.isArray(parsed.logs) ? (parsed.logs as LogEntry[]).slice(0, 35) : [],
+          chatMessages: Array.isArray(parsed.chatMessages)
+            ? (parsed.chatMessages as ChatMessage[]).slice(-50)
+            : [],
+          sessionStats: {
+            turns: typeof rawStats?.turns === 'number' ? rawStats.turns : 0,
+            deals: typeof rawStats?.deals === 'number' ? rawStats.deals : 0,
+            highestNet: typeof rawStats?.highestNet === 'number' ? rawStats.highestNet : 1500000,
+          },
+          roundCount: typeof parsed.roundCount === 'number' ? Math.max(0, parsed.roundCount) : 0,
+          matchFormat:
+            parsed.matchFormat === 'quick15' || parsed.matchFormat === 'wealth4m'
+              ? parsed.matchFormat
+              : 'classic',
+          localMode:
+            parsed.localMode === '1ai' ||
+            parsed.localMode === '2ai' ||
+            parsed.localMode === '3ai' ||
+            parsed.localMode === '2p'
+              ? parsed.localMode
+              : '2ai',
+          pendingTrade:
+            parsed.pendingTrade && typeof parsed.pendingTrade === 'object'
+              ? (parsed.pendingTrade as TradeOffer)
+              : null,
+          moveHistory: Array.isArray(parsed.moveHistory)
+            ? (parsed.moveHistory as GameSnapshot[]).slice(-5)
+            : [],
         },
-        roundCount: typeof parsed.roundCount === 'number' ? Math.max(0, parsed.roundCount) : 0,
-        matchFormat:
-          parsed.matchFormat === 'quick15' || parsed.matchFormat === 'wealth4m'
-            ? parsed.matchFormat
-            : 'classic',
-        localMode:
-          parsed.localMode === '1ai' ||
-          parsed.localMode === '2ai' ||
-          parsed.localMode === '3ai' ||
-          parsed.localMode === '2p'
-            ? parsed.localMode
-            : '2ai',
-        pendingTrade:
-          parsed.pendingTrade && typeof parsed.pendingTrade === 'object'
-            ? (parsed.pendingTrade as TradeOffer)
-            : null,
-        moveHistory: Array.isArray(parsed.moveHistory)
-          ? (parsed.moveHistory as GameSnapshot[]).slice(-5)
-          : [],
       };
     }
 
-    return null;
+    return { session: null, expired: false };
   } catch {
-    return null;
+    return { session: null, expired: false };
+  }
+}
+
+export function loadSavedSession(): SavedGameSession | null {
+  return loadSavedSessionWithStatus().session;
+}
+
+export function touchSavedSessionActivity(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(SAVED_SESSION_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || parsed.version !== SESSION_VERSION) return;
+    parsed.savedAt = Date.now();
+    localStorage.setItem(SAVED_SESSION_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage errors
   }
 }
 

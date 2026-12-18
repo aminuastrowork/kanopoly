@@ -197,6 +197,8 @@ interface SetupModalProps {
   onCopyInviteLink: () => void;
   copiedLink: boolean;
   onLeaveRoomLobby?: () => void;
+  sessionNotice?: string | null;
+  onDismissSessionNotice?: () => void;
 }
 
 export const SetupModal: React.FC<SetupModalProps> = ({
@@ -242,6 +244,8 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   onCopyInviteLink,
   copiedLink,
   onLeaveRoomLobby,
+  sessionNotice,
+  onDismissSessionNotice,
 }) => {
   const [tab, setTab] = useState<'local' | 'online'>(initialTab || 'local');
   const [editingHotseatPlayer, setEditingHotseatPlayer] = useState<1 | 2>(1);
@@ -330,6 +334,22 @@ export const SetupModal: React.FC<SetupModalProps> = ({
         </div>
 
         <div className="custom-scroll flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+          {sessionNotice && (
+            <div className="p-3 rounded-xl bg-[#451a03]/85 border border-[#f59e0b]/70 text-xs text-[#fde68a] flex items-start justify-between gap-2.5">
+              <span className="leading-snug font-semibold">{sessionNotice}</span>
+              {onDismissSessionNotice && (
+                <button
+                  type="button"
+                  onClick={onDismissSessionNotice}
+                  aria-label="Dismiss notice"
+                  className="text-[#fde68a]/80 hover:text-white font-bold shrink-0 px-1 cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Mode Switcher */}
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#07131e] border border-[#d4af37]/30">
             <button

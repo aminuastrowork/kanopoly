@@ -90,9 +90,12 @@ import {
   clearSavedSession,
   loadSavedPrefs,
   loadSavedSession,
+  loadSavedSessionWithStatus,
   saveLocalSession,
   saveOnlineSession,
   savePlayerPrefs,
+  SESSION_IDLE_TIMEOUT_MS,
+  touchSavedSessionActivity,
   type SavedOnlineSession,
 } from './gameStorage';
 import type {
@@ -292,6 +295,7 @@ export default function App() {
     online: SavedOnlineSession | null;
     prefs: ReturnType<typeof loadSavedPrefs>;
     hasUrlInvite: boolean;
+    sessionExpiredOnBoot: boolean;
   } | null>(null);
 
   if (bootRef.current === null) {
@@ -302,12 +306,16 @@ export default function App() {
     } catch {
       hasUrlInvite = false;
     }
-    const saved = hasUrlInvite ? null : loadSavedSession();
+    const loaded = hasUrlInvite
+      ? { session: null, expired: false }
+      : loadSavedSessionWithStatus();
+    const saved = loaded.session;
     bootRef.current = {
       local: saved && saved.mode === 'local' ? saved : null,
       online: saved && saved.mode === 'online' ? saved : null,
       prefs: loadSavedPrefs(),
       hasUrlInvite,
+      sessionExpiredOnBoot: loaded.expired,
     };
   }
   const boot = bootRef.current;
@@ -381,6 +389,14 @@ export default function App() {
   const [victorySummary, setVictorySummary] = useState<WinningsEmailPayload | null>(null);
   const [emailStatus, setEmailStatus] = useState<EmailDeliveryStatus>({ state: 'idle' });
   const autoEmailSentKeyRef = useRef<string | null>(null);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(() =>
+    boot.sessionExpiredOnBoot
+      ? 'Your previous session expired after 3 minutes of inactivity. Start a new match or join a room.'
+      : null
+  );
+  const [idleWarningSeconds, setIdleWarningSeconds] = useState<number | null>(null);
+  const lastActivityAtRef = useRef<number>(Date.now());
+  const lastTouchPersistRef = useRef<number>(0);
   const [mobileSection, setMobileSection] = useState<'board' | 'ledger' | 'feed'>('board');
   const [commsTab, setCommsTab] = useState<'chat' | 'activity'>('chat');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
@@ -982,6 +998,9 @@ export default function App() {
     setVictorySummary(null);
     setEmailStatus({ state: 'idle' });
     autoEmailSentKeyRef.current = null;
+    setSessionExpiredNotice(null);
+    setIdleWarningSeconds(null);
+    lastActivityAtRef.current = Date.now();
     setDrawnCard(null);
     setAuction(null);
     setPendingTrade(null);
@@ -2833,6 +2852,9 @@ export default function App() {
       setIsOnline(true);
       setIsHost(true);
       setMyPlayerId(0);
+      setSessionExpiredNotice(null);
+      setIdleWarningSeconds(null);
+      lastActivityAtRef.current = Date.now();
       attachRoomSubscription(code, authUser.uid);
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : 'Failed to create room.');
@@ -2858,6 +2880,9 @@ export default function App() {
       setIsOnline(true);
       setMyPlayerId(playerId);
       setInvitedRoomCode(null);
+      setSessionExpiredNotice(null);
+      setIdleWarningSeconds(null);
+      lastActivityAtRef.current = Date.now();
       attachRoomSubscription(code, authUser.uid);
     } catch (err) {
       const raw = err instanceof Error ? err.message : '';
@@ -3024,6 +3049,106 @@ export default function App() {
     localPlayer: localChatPlayer,
   });
 
+  const voiceJoinedRef = useRef(voice.joined);
+  const voiceLeaveRef = useRef(voice.leaveVoice);
+  voiceJoinedRef.current = voice.joined;
+  voiceLeaveRef.current = voice.leaveVoice;
+
+  // 3-minute player inactivity session expiration (live gameplay & online rooms)
+  const recordPlayerActivity = useCallback(() => {
+    const now = Date.now();
+    lastActivityAtRef.current = now;
+    setIdleWarningSeconds((prev) => (prev === null ? prev : null));
+    if (now - lastTouchPersistRef.current >= 15_000) {
+      lastTouchPersistRef.current = now;
+      touchSavedSessionActivity();
+    }
+  }, []);
+
+  const expireIdleSession = useCallback(() => {
+    sessionTokenRef.current += 1;
+    if (roomUnsubRef.current) {
+      roomUnsubRef.current();
+      roomUnsubRef.current = null;
+    }
+    if (voiceJoinedRef.current) {
+      void voiceLeaveRef.current();
+    }
+    pendingOnlineRestoreRef.current = null;
+    clearSavedSession();
+    setGameActive(false);
+    setIsBusy(false);
+    setIsPaused(false);
+    setOnlineRoom(null);
+    setRoomCode(null);
+    setIsOnline(false);
+    setIsHost(false);
+    setAuction(null);
+    prevAuctionSpaceRef.current = null;
+    setPendingTrade(null);
+    setTradeOpen(false);
+    setCounterFrom(null);
+    setTileModalState({ spaceId: null, justLanded: false });
+    setDrawnCard(null);
+    setInvestOpen(false);
+    setLeaderboardOpen(false);
+    setRulesOpen(false);
+    setIdleWarningSeconds(null);
+    setSessionExpiredNotice(
+      'Your session expired after 3 minutes of inactivity. Start a new match or rejoin a room.'
+    );
+    setSetupOpen(true);
+  }, []);
+
+  const hasActiveSession = (gameActive || Boolean(onlineRoom)) && !victoryText;
+
+  useEffect(() => {
+    if (!hasActiveSession) {
+      setIdleWarningSeconds(null);
+      return;
+    }
+
+    lastActivityAtRef.current = Date.now();
+    const activityEvents: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'click',
+      'wheel',
+    ];
+    activityEvents.forEach((evt) =>
+      window.addEventListener(evt, recordPlayerActivity, { passive: true })
+    );
+
+    const checkExpiry = () => {
+      const elapsed = Date.now() - lastActivityAtRef.current;
+      const remainingMs = SESSION_IDLE_TIMEOUT_MS - elapsed;
+      if (remainingMs <= 0) {
+        expireIdleSession();
+        return;
+      }
+      if (remainingMs <= 30_000) {
+        setIdleWarningSeconds(Math.ceil(remainingMs / 1000));
+      } else {
+        setIdleWarningSeconds((prev) => (prev === null ? prev : null));
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkExpiry();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const intervalId = window.setInterval(checkExpiry, 1000);
+
+    return () => {
+      activityEvents.forEach((evt) => window.removeEventListener(evt, recordPlayerActivity));
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(intervalId);
+    };
+  }, [hasActiveSession, recordPlayerActivity, expireIdleSession]);
+
   // Real-time Firestore room chat subscription (online rooms)
   useEffect(() => {
     if (!isOnline || !roomCode || !authUser) return;
@@ -3132,6 +3257,26 @@ export default function App() {
 
   return (
     <div className="min-h-[100dvh] flex flex-col overflow-x-hidden">
+      {/* 3-Minute Inactivity Warning Toast (last 30 seconds) */}
+      {idleWarningSeconds !== null && (
+        <div
+          role="alert"
+          className="fixed top-14 lg:top-16 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-md px-3.5 py-2.5 rounded-xl bg-[#451a03]/95 border-2 border-[#f59e0b] shadow-2xl flex items-center justify-between gap-3"
+        >
+          <span className="text-xs font-bold text-[#fde68a]">
+            Inactive — session expires in{' '}
+            <span className="font-mono-num text-white">{idleWarningSeconds}s</span>
+          </span>
+          <button
+            type="button"
+            onClick={recordPlayerActivity}
+            className="btn-gold px-3 min-h-[34px] rounded-lg text-xs whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Keep Playing
+          </button>
+        </div>
+      )}
+
       {/* ================= TOP BAR (DESKTOP 3-ZONE / MOBILE COMPACT APP BAR) ================= */}
       <header className="sticky top-0 z-30 bg-[#081521]/95 backdrop-blur-md border-b border-[#d4af37]/30 px-3 sm:px-6 h-12 lg:h-14 flex items-center">
         <div className="w-full max-w-[1440px] mx-auto flex items-center justify-between gap-2 lg:gap-8">
@@ -3675,6 +3820,8 @@ export default function App() {
         onCopyInviteLink={() => void handleCopyInviteLink()}
         copiedLink={copiedLink}
         onLeaveRoomLobby={handleLeaveRoomLobby}
+        sessionNotice={sessionExpiredNotice}
+        onDismissSessionNotice={() => setSessionExpiredNotice(null)}
       />
 
       <TileModal
