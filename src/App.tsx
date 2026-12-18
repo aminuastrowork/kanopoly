@@ -6,6 +6,7 @@ import {
   BookOpen,
   Box,
   Crosshair,
+  Flag,
   LayoutGrid,
   MessageSquare,
   Mic,
@@ -28,6 +29,7 @@ import {
 import { Board3D } from './components/Board3D';
 import {
   CardModal,
+  EndGameConfirmModal,
   InvestModal,
   LeaderboardModal,
   PauseModal,
@@ -385,6 +387,7 @@ export default function App() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [endGameConfirmOpen, setEndGameConfirmOpen] = useState(false);
   const [victoryText, setVictoryText] = useState<string | null>(null);
   const [victorySummary, setVictorySummary] = useState<WinningsEmailPayload | null>(null);
   const [emailStatus, setEmailStatus] = useState<EmailDeliveryStatus>({ state: 'idle' });
@@ -3093,6 +3096,7 @@ export default function App() {
     setInvestOpen(false);
     setLeaderboardOpen(false);
     setRulesOpen(false);
+    setEndGameConfirmOpen(false);
     setIdleWarningSeconds(null);
     setSessionExpiredNotice(
       'Your session expired after 3 minutes of inactivity. Start a new match or rejoin a room.'
@@ -3222,6 +3226,95 @@ export default function App() {
     },
     []
   );
+
+  const handleEndGameNow = useCallback(async () => {
+    const s = stateRef.current;
+    if (!s.gameActive || s.players.length === 0) {
+      setEndGameConfirmOpen(false);
+      return;
+    }
+
+    sessionTokenRef.current += 1;
+    const candidates = s.players.filter((pl) => !pl.bankrupt);
+    const pool = candidates.length > 0 ? candidates : s.players;
+    const ranked = [...pool]
+      .map((pl) => ({ pl, nw: calcNetWorth(pl, s.owners).total }))
+      .sort((a, b) => b.nw - a.nw);
+    const top = ranked[0];
+    if (!top) {
+      setEndGameConfirmOpen(false);
+      return;
+    }
+
+    const { pl: winner, nw } = top;
+    const endLogs = [
+      makeLog(
+        `🏁 Match ended! ${winner.name} crowned Sarkin Kasuwa with ${fmt(nw)} Net Worth!`,
+        'gold'
+      ),
+      ...s.logs,
+    ].slice(0, 35);
+
+    setEndGameConfirmOpen(false);
+    setIsPaused(false);
+    setIsBusy(false);
+    setAuction(null);
+    prevAuctionSpaceRef.current = null;
+    setPendingTrade(null);
+    setTradeOpen(false);
+    setCounterFrom(null);
+    setTileModalState({ spaceId: null, justLanded: false });
+    setDrawnCard(null);
+    setGameActive(false);
+    setLogs(endLogs);
+    clearSavedSession();
+    playVictoryFanfare(soundMutedRef.current);
+
+    setVictoryText(
+      `Match ended! ${winner.name} finishes on top with a Net Worth of ${fmt(nw)}!`
+    );
+    setEmailStatus({ state: 'idle' });
+    setVictorySummary(
+      buildWinningsPayload(
+        winner,
+        s.players,
+        s.owners,
+        s.matchFormat,
+        s.sessionStats,
+        s.isOnline,
+        s.roomCode,
+        s.authUser?.uid
+      )
+    );
+    void recordVictory(winner, s.owners, s.sessionStats, s.isOnline);
+
+    if (s.isOnline) {
+      await syncOnlineIfNeeded({
+        players: s.players,
+        owners: s.owners,
+        durbarPot: s.durbarPot,
+        currentPlayerIdx: s.currentPlayerIdx,
+        pendingTrade: null,
+        activeAuction: null,
+        hasRolled: s.hasRolled,
+        lastDice: s.lastDice,
+        logs: endLogs,
+        status: 'finished',
+        winnerName: winner.name,
+      });
+    }
+  }, [buildWinningsPayload, recordVictory, syncOnlineIfNeeded]);
+
+  // Current #1 leader snapshot for End Game confirmation dialog
+  const currentLeader = (() => {
+    const candidates = players.filter((pl) => !pl.bankrupt);
+    const pool = candidates.length > 0 ? candidates : players;
+    if (pool.length === 0) return null;
+    const ranked = [...pool]
+      .map((pl) => ({ pl, nw: calcNetWorth(pl, owners).total }))
+      .sort((a, b) => b.nw - a.nw);
+    return ranked[0] || null;
+  })();
 
   const isMyTurn = !isOnline || (activePlayer ? activePlayer.id === myPlayerId : false);
   const canUndo = !isOnline && gameActive && !isBusy && !auction && moveHistory.length > 0;
@@ -3408,6 +3501,17 @@ export default function App() {
             >
               <Pause className="w-4 h-4" />
             </button>
+            {gameActive && (
+              <button
+                type="button"
+                onClick={() => setEndGameConfirmOpen(true)}
+                aria-label="End Game"
+                title="End Game"
+                className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg bg-[#7f1d1d]/85 border border-[#f87171]/60 text-[#fecaca] cursor-pointer"
+              >
+                <Flag className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -3524,6 +3628,17 @@ export default function App() {
             >
               <Pause className="w-3.5 h-3.5" />
               <span>Pause</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => gameActive && setEndGameConfirmOpen(true)}
+              disabled={!gameActive}
+              title="End Game & Crown Leader"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg text-xs font-bold bg-[#7f1d1d]/85 border border-[#f87171]/55 text-[#fecaca] hover:bg-[#991b1b] hover:text-white disabled:opacity-35 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Flag className="w-3.5 h-3.5" />
+              <span>End Game</span>
             </button>
 
             <button
@@ -3919,10 +4034,24 @@ export default function App() {
         canUndo={canUndo}
         onResume={() => setIsPaused(false)}
         onUndo={handleUndo}
+        onEndGame={() => {
+          setIsPaused(false);
+          setEndGameConfirmOpen(true);
+        }}
         onLobby={() => {
           setIsPaused(false);
           setSetupOpen(true);
         }}
+      />
+
+      <EndGameConfirmModal
+        open={endGameConfirmOpen}
+        isOnline={isOnline}
+        leaderName={currentLeader?.pl.name || null}
+        leaderEmoji={currentLeader?.pl.token.emoji || null}
+        leaderNetWorth={currentLeader?.nw || 0}
+        onConfirm={() => void handleEndGameNow()}
+        onCancel={() => setEndGameConfirmOpen(false)}
       />
 
       <VictoryModal

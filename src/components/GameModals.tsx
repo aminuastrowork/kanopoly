@@ -1376,6 +1376,7 @@ interface PauseModalProps {
   canUndo: boolean;
   onResume: () => void;
   onUndo: () => void;
+  onEndGame: () => void;
   onLobby: () => void;
 }
 
@@ -1384,6 +1385,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   canUndo,
   onResume,
   onUndo,
+  onEndGame,
   onLobby,
 }) => {
   if (!open) return null;
@@ -1411,11 +1413,92 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         </button>
         <button
           type="button"
+          onClick={onEndGame}
+          className="w-full min-h-[46px] rounded-xl text-xs font-extrabold bg-[#7f1d1d] hover:bg-[#991b1b] border border-[#f87171]/55 text-white tracking-wide transition cursor-pointer"
+        >
+          End Game &amp; Crown Leader
+        </button>
+        <button
+          type="button"
           onClick={onLobby}
           className="btn-terracotta w-full min-h-[46px] rounded-xl text-xs tracking-wide cursor-pointer"
         >
           Back to Lobby
         </button>
+      </div>
+    </div>
+  );
+};
+
+/* ==================== END GAME CONFIRM MODAL ==================== */
+interface EndGameConfirmModalProps {
+  open: boolean;
+  isOnline: boolean;
+  leaderName: string | null;
+  leaderEmoji: string | null;
+  leaderNetWorth: number;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export const EndGameConfirmModal: React.FC<EndGameConfirmModalProps> = ({
+  open,
+  isOnline,
+  leaderName,
+  leaderEmoji,
+  leaderNetWorth,
+  onConfirm,
+  onCancel,
+}) => {
+  if (!open) return null;
+  return (
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
+      className="fixed inset-0 z-50 bg-[#050d15]/88 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <div className="fade-in w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-gradient-to-b from-[#16314f] to-[#0a1c2c] border-t-2 sm:border-2 border-[#f87171]/70 p-6 pb-safe text-center space-y-4 shadow-2xl">
+        <div className="text-4xl">🏁</div>
+        <div>
+          <h3 className="font-royal text-xl font-extrabold text-[#f2d06b] mb-1.5">
+            End Current Match?
+          </h3>
+          <p className="text-xs text-[#e7dcc5]/85 leading-relaxed">
+            {isOnline
+              ? 'This finishes the online room match for all players and crowns the highest net worth leader.'
+              : 'This ends the match immediately and crowns the trader with the highest net worth.'}
+          </p>
+        </div>
+
+        {leaderName && (
+          <div className="p-3 rounded-xl bg-[#07131e] border border-[#d4af37]/40">
+            <div className="text-[11px] text-[#a5f3fc] font-semibold">Current #1 Leader</div>
+            <div className="text-sm font-extrabold text-white mt-0.5">
+              👑 {leaderEmoji || '🏛️'} {leaderName}
+            </div>
+            <div className="text-xs font-mono-num font-bold text-[#f2d06b] mt-0.5">
+              {fmt(leaderNetWorth)}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="min-h-[46px] rounded-xl text-xs font-bold bg-[#132940] border border-white/20 text-[#e7dcc5] hover:border-[#d4af37]/50 transition cursor-pointer"
+          >
+            Keep Playing
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="min-h-[46px] rounded-xl text-xs font-extrabold bg-[#b91c1c] hover:bg-[#dc2626] border border-[#fca5a5]/50 text-white tracking-wide transition cursor-pointer"
+          >
+            End &amp; Crown Leader
+          </button>
+        </div>
       </div>
     </div>
   );
