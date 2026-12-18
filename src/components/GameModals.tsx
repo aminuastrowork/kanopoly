@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Check, Link2 } from 'lucide-react';
+import { ArrowLeft, Check, Link2, Mail } from 'lucide-react';
 import {
   AVATAR_ICONS,
   buildCustomToken,
@@ -26,6 +26,7 @@ import {
 } from '../gameData';
 import type {
   DrawnCardState,
+  EmailDeliveryStatus,
   HallOfFameEntry,
   LocalModeOption,
   MatchFormat,
@@ -195,6 +196,7 @@ interface SetupModalProps {
   copiedCode: boolean;
   onCopyInviteLink: () => void;
   copiedLink: boolean;
+  onLeaveRoomLobby?: () => void;
 }
 
 export const SetupModal: React.FC<SetupModalProps> = ({
@@ -239,6 +241,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   copiedCode,
   onCopyInviteLink,
   copiedLink,
+  onLeaveRoomLobby,
 }) => {
   const [tab, setTab] = useState<'local' | 'online'>(initialTab || 'local');
   const [editingHotseatPlayer, setEditingHotseatPlayer] = useState<1 | 2>(1);
@@ -249,35 +252,75 @@ export const SetupModal: React.FC<SetupModalProps> = ({
     }
   }, [open, initialTab]);
 
+  useEffect(() => {
+    if (!open || !onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const isHotseat = localMode === '2p';
   const showP2 = isHotseat && editingHotseatPlayer === 2;
 
+  const handleBackClick = () => {
+    if (tab === 'online' && onlineRoom && onLeaveRoomLobby) {
+      onLeaveRoomLobby();
+      return;
+    }
+    if (onClose) {
+      onClose();
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#050d15]/92 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 bg-[#050d15]/92 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
       <div className="fade-in w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-gradient-to-b from-[#16314f] to-[#0a1c2c] border-t-2 sm:border-2 border-[#d4af37] shadow-2xl overflow-hidden">
         {/* Mobile bottom-sheet grab handle */}
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#0d2234]">
           <div className="w-10 h-1 rounded-full bg-[#d4af37]/45" />
         </div>
 
-        <div className="px-4 sm:px-5 py-3 sm:py-4 bg-[#0d2234] border-b border-[#d4af37]/35 flex items-center justify-between shrink-0">
-          <div className="w-10" />
-          <div className="text-center">
+        <div className="px-3 sm:px-5 py-3 sm:py-4 bg-[#0d2234] border-b border-[#d4af37]/35 flex items-center justify-between gap-2 shrink-0">
+          {onClose || (tab === 'online' && onlineRoom && onLeaveRoomLobby) ? (
+            <button
+              type="button"
+              onClick={handleBackClick}
+              aria-label={tab === 'online' && onlineRoom ? 'Back to room list' : 'Back to board'}
+              className="inline-flex items-center gap-1 min-h-[40px] px-2.5 rounded-xl bg-[#07131e] border border-[#d4af37]/35 text-xs font-bold text-[#f2d06b] hover:border-[#00e5ff] hover:text-[#a5f3fc] transition cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+          ) : (
+            <div className="w-16" />
+          )}
+          <div className="text-center min-w-0">
             <div className="font-royal text-xl sm:text-2xl font-extrabold text-[#f2d06b] tracking-wider">
               KANOPOLY 3D
             </div>
-            <p className="text-[11px] sm:text-xs text-[#a5f3fc] mt-0.5">
+            <p className="text-[11px] sm:text-xs text-[#a5f3fc] mt-0.5 truncate">
               Kano Market, Culture &amp; Tech Innovation
             </p>
           </div>
-          {canDismiss && onClose ? (
+          {(canDismiss || Boolean(onClose)) && onClose ? (
             <button
               type="button"
               onClick={onClose}
               aria-label="Close lobby"
-              className="w-10 h-10 rounded-full bg-[#07131e] text-[#f2d06b] font-bold hover:bg-[#c2593f] hover:text-white transition cursor-pointer flex items-center justify-center"
+              className="w-10 h-10 rounded-full bg-[#07131e] border border-[#d4af37]/30 text-[#f2d06b] font-bold hover:bg-[#c2593f] hover:text-white transition cursor-pointer flex items-center justify-center shrink-0"
             >
               ✕
             </button>
@@ -591,6 +634,16 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                         <p className="text-xs text-center text-[#a5f3fc]">
                           Waiting for host to start the match...
                         </p>
+                      )}
+
+                      {onLeaveRoomLobby && (
+                        <button
+                          type="button"
+                          onClick={onLeaveRoomLobby}
+                          className="w-full min-h-[40px] rounded-xl bg-[#10263a] border border-white/15 text-xs font-semibold text-[#e7dcc5]/85 hover:border-[#d4af37]/50 hover:text-white transition cursor-pointer"
+                        >
+                          ← Back to Create / Join Room
+                        </button>
                       )}
                     </div>
                   )}
@@ -1352,6 +1405,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 interface VictoryModalProps {
   winnerText: string | null;
   isOnline: boolean;
+  authUser: User | null;
+  emailStatus: EmailDeliveryStatus;
+  onSendWinningsEmail: () => void;
+  onSignInForEmail: () => void;
   onQuickRematch: () => void;
   onPlayAgain: () => void;
 }
@@ -1359,6 +1416,10 @@ interface VictoryModalProps {
 export const VictoryModal: React.FC<VictoryModalProps> = ({
   winnerText,
   isOnline,
+  authUser,
+  emailStatus,
+  onSendWinningsEmail,
+  onSignInForEmail,
   onQuickRematch,
   onPlayAgain,
 }) => {
@@ -1371,6 +1432,61 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           <h2 className="font-royal text-2xl font-extrabold text-[#f2d06b] mb-2">SARKIN KASUWA!</h2>
           <p className="text-sm text-[#e7dcc5] leading-relaxed">{winnerText}</p>
         </div>
+
+        {/* Resend Winnings Email Receipt Box */}
+        <div className="p-3 rounded-xl bg-[#07131e]/90 border border-[#00e5ff]/30 space-y-2">
+          <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#a5f3fc]">
+            <Mail className="w-3.5 h-3.5" />
+            <span>Winnings Certificate Email</span>
+          </div>
+
+          {!authUser ? (
+            <button
+              type="button"
+              onClick={onSignInForEmail}
+              className="w-full min-h-[40px] px-3 rounded-lg bg-[#0e3a4d] border border-[#00e5ff]/50 text-xs font-bold text-[#cffafe] hover:bg-[#134e66] transition cursor-pointer"
+            >
+              Sign in with Google to Email Winnings
+            </button>
+          ) : emailStatus.state === 'sending' ? (
+            <p className="text-xs text-[#f2d06b] font-semibold">
+              Sending official winnings certificate to {authUser.email}...
+            </p>
+          ) : emailStatus.state === 'sent' ? (
+            <div className="space-y-1.5">
+              <p className="text-xs text-[#6ee7b7] font-semibold">
+                Sent to {emailStatus.sentTo || authUser.email}
+              </p>
+              <button
+                type="button"
+                onClick={onSendWinningsEmail}
+                className="text-[11px] font-semibold text-[#a5f3fc] hover:underline cursor-pointer"
+              >
+                Resend certificate
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {emailStatus.message && (
+                <p
+                  className={`text-[11px] leading-snug ${
+                    emailStatus.state === 'unconfigured' ? 'text-[#fde68a]' : 'text-[#fca5a5]'
+                  }`}
+                >
+                  {emailStatus.message}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={onSendWinningsEmail}
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#0e3a4d] border border-[#00e5ff]/50 text-xs font-bold text-[#cffafe] hover:bg-[#134e66] transition cursor-pointer"
+              >
+                Email Winnings to {authUser.email}
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
           <button
             type="button"

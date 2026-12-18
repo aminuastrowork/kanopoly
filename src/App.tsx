@@ -50,6 +50,7 @@ import {
   pushFirestoreRoomState,
   recordCloudHallOfFame,
   sendRoomMessage,
+  sendWinningsEmail,
   signInWithGoogle,
   signOutUser,
   startFirestoreRoomMatch,
@@ -99,6 +100,7 @@ import type {
   ChatMessage,
   ChatMessageKind,
   DrawnCardState,
+  EmailDeliveryStatus,
   FloatingEffect,
   GameSnapshot,
   HallOfFameEntry,
@@ -111,6 +113,7 @@ import type {
   PropertyOwnership,
   SessionStats,
   TradeOffer,
+  WinningsEmailPayload,
 } from './types';
 
 const LOCAL_HOF_KEY = 'kanopoly_3d_hof_v1';
@@ -375,6 +378,9 @@ export default function App() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [victoryText, setVictoryText] = useState<string | null>(null);
+  const [victorySummary, setVictorySummary] = useState<WinningsEmailPayload | null>(null);
+  const [emailStatus, setEmailStatus] = useState<EmailDeliveryStatus>({ state: 'idle' });
+  const autoEmailSentKeyRef = useRef<string | null>(null);
   const [mobileSection, setMobileSection] = useState<'board' | 'ledger' | 'feed'>('board');
   const [commsTab, setCommsTab] = useState<'chat' | 'activity'>('chat');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
@@ -676,6 +682,111 @@ export default function App() {
     []
   );
 
+  const buildWinningsPayload = useCallback(
+    (
+      winner: Player,
+      allPlayers: Player[],
+      finalOwners: Record<number, PropertyOwnership>,
+      format: MatchFormat,
+      stats: SessionStats,
+      onlineMode: boolean,
+      activeRoomCode: string | null,
+      currentUserUid?: string
+    ): WinningsEmailPayload => {
+      const winnerNw = calcNetWorth(winner, finalOwners);
+      const ownerCounts: Record<number, number> = {};
+      Object.values(finalOwners).forEach((info) => {
+        ownerCounts[info.ownerId] = (ownerCounts[info.ownerId] || 0) + 1;
+      });
+
+      const standings = allPlayers
+        .map((pl) => ({
+          name: pl.name,
+          emoji: pl.token.emoji,
+          netWorth: calcNetWorth(pl, finalOwners).total,
+          cash: pl.cash,
+          properties: ownerCounts[pl.id] || 0,
+          bankrupt: pl.bankrupt,
+        }))
+        .sort((a, b) => b.netWorth - a.netWorth);
+
+      const isCurrentUserWinner = onlineMode
+        ? Boolean(currentUserUid && winner.uid === currentUserUid)
+        : !winner.isAI;
+
+      return {
+        winnerName: winner.name,
+        winnerEmoji: winner.token.emoji,
+        netWorth: winnerNw.total,
+        cash: winner.cash,
+        propertyCount: ownerCounts[winner.id] || 0,
+        turns: stats.turns,
+        deals: stats.deals,
+        matchMode: format,
+        isOnline: onlineMode,
+        roomCode: activeRoomCode,
+        standings,
+        isCurrentUserWinner,
+      };
+    },
+    []
+  );
+
+  const dispatchWinningsEmail = useCallback(
+    async (payload: WinningsEmailPayload, user: User) => {
+      setEmailStatus({ state: 'sending' });
+      const res = await sendWinningsEmail(user, payload);
+      if (res.ok) {
+        setEmailStatus({
+          state: 'sent',
+          sentTo: res.sentTo || user.email || undefined,
+        });
+      } else if (res.configured === false) {
+        setEmailStatus({
+          state: 'unconfigured',
+          message:
+            res.error ||
+            'Add RESEND_API_KEY in Secrets / Vercel Environment Variables to send winnings emails.',
+        });
+      } else {
+        setEmailStatus({
+          state: 'error',
+          message: res.error || 'Could not deliver winnings email.',
+        });
+      }
+    },
+    []
+  );
+
+  const handleSendWinningsEmail = useCallback(() => {
+    if (!victorySummary || !authUser) return;
+    void dispatchWinningsEmail(victorySummary, authUser);
+  }, [victorySummary, authUser, dispatchWinningsEmail]);
+
+  const handleSignInForVictoryEmail = useCallback(async () => {
+    try {
+      const signedIn = await signInWithGoogle();
+      if (signedIn && victorySummary) {
+        void dispatchWinningsEmail(victorySummary, signedIn);
+      }
+    } catch (err) {
+      setEmailStatus({
+        state: 'error',
+        message: err instanceof Error ? err.message : 'Google sign-in was cancelled.',
+      });
+    }
+  }, [victorySummary, dispatchWinningsEmail]);
+
+  // Automatically email the winnings certificate once when the signed-in player wins
+  useEffect(() => {
+    if (!victorySummary || !authUser || !authUser.emailVerified) return;
+    if (!victorySummary.isCurrentUserWinner) return;
+    const key = `${victorySummary.winnerName}_${victorySummary.netWorth}_${victorySummary.turns}_${victorySummary.roomCode || 'local'}`;
+    if (autoEmailSentKeyRef.current === key) return;
+    autoEmailSentKeyRef.current = key;
+    void dispatchWinningsEmail(victorySummary, authUser);
+  }, [victorySummary, authUser, dispatchWinningsEmail]);
+
   // Unified Victory Condition Evaluator (Elimination, 15-Round Quick Match, ₦4.0M Wealth Race)
   const evaluateVictory = useCallback(
     (
@@ -687,6 +798,8 @@ export default function App() {
       onlineMode: boolean
     ): { finished: boolean; winnerName: string } => {
       const alive = nextPlayers.filter((x) => !x.bankrupt);
+      const sNow = stateRef.current;
+
       if (alive.length === 1) {
         const winner = alive[0];
         const nw = calcNetWorth(winner, nextOwners);
@@ -696,6 +809,19 @@ export default function App() {
           `${winner.name} reigns supreme over Kano's markets & tech hubs with a Net Worth of ${fmt(
             nw.total
           )}!`
+        );
+        setEmailStatus({ state: 'idle' });
+        setVictorySummary(
+          buildWinningsPayload(
+            winner,
+            nextPlayers,
+            nextOwners,
+            format,
+            stats,
+            onlineMode,
+            sNow.roomCode,
+            sNow.authUser?.uid
+          )
         );
         void recordVictory(winner, nextOwners, stats, onlineMode);
         return { finished: true, winnerName: winner.name };
@@ -713,6 +839,19 @@ export default function App() {
           setVictoryText(
             `${winner.name} hit the ${fmtShort(WEALTH_GOAL)} Wealth Race goal first with ${fmt(nw)}!`
           );
+          setEmailStatus({ state: 'idle' });
+          setVictorySummary(
+            buildWinningsPayload(
+              winner,
+              nextPlayers,
+              nextOwners,
+              format,
+              stats,
+              onlineMode,
+              sNow.roomCode,
+              sNow.authUser?.uid
+            )
+          );
           void recordVictory(winner, nextOwners, stats, onlineMode);
           return { finished: true, winnerName: winner.name };
         }
@@ -729,6 +868,19 @@ export default function App() {
           setVictoryText(
             `15 Rounds complete! ${winner.name} wins the Quick Match with a Net Worth of ${fmt(nw)}!`
           );
+          setEmailStatus({ state: 'idle' });
+          setVictorySummary(
+            buildWinningsPayload(
+              winner,
+              nextPlayers,
+              nextOwners,
+              format,
+              stats,
+              onlineMode,
+              sNow.roomCode,
+              sNow.authUser?.uid
+            )
+          );
           void recordVictory(winner, nextOwners, stats, onlineMode);
           return { finished: true, winnerName: winner.name };
         }
@@ -736,7 +888,7 @@ export default function App() {
 
       return { finished: false, winnerName: '' };
     },
-    [recordVictory]
+    [buildWinningsPayload, recordVictory]
   );
 
   // Start Solo / Local Match
@@ -827,6 +979,9 @@ export default function App() {
     setGameActive(true);
     setIsPaused(false);
     setVictoryText(null);
+    setVictorySummary(null);
+    setEmailStatus({ state: 'idle' });
+    autoEmailSentKeyRef.current = null;
     setDrawnCard(null);
     setAuction(null);
     setPendingTrade(null);
@@ -2445,6 +2600,31 @@ export default function App() {
           clearSavedSession();
           if (docData.winnerName) {
             setVictoryText(`${docData.winnerName} won the online Kanopoly 3D match!`);
+            const parsedOwners = parseOwnersMap(docData.owners);
+            const roomPlayers = docData.players || [];
+            const winnerPlayer =
+              roomPlayers.find((pl) => pl.name === docData.winnerName) ||
+              [...roomPlayers].sort(
+                (a, b) => calcNetWorth(b, parsedOwners).total - calcNetWorth(a, parsedOwners).total
+              )[0];
+            if (winnerPlayer) {
+              setVictorySummary(
+                buildWinningsPayload(
+                  winnerPlayer,
+                  roomPlayers,
+                  parsedOwners,
+                  docData.matchFormat || 'classic',
+                  {
+                    turns: docData.turnCount || 0,
+                    deals: Object.keys(parsedOwners).length,
+                    highestNet: calcNetWorth(winnerPlayer, parsedOwners).total,
+                  },
+                  true,
+                  docData.roomCode || code,
+                  userUid
+                )
+              );
+            }
           }
         }
       },
@@ -2474,7 +2654,7 @@ export default function App() {
         setSetupOpen(true);
       }
     );
-  }, [spawnFloat]);
+  }, [spawnFloat, buildWinningsPayload]);
 
   // Auto-reconnect to a saved Online Room once Firebase Auth restores the user
   useEffect(() => {
@@ -2608,6 +2788,24 @@ export default function App() {
     await signOutUser();
   }, []);
 
+  const handleLeaveRoomLobby = useCallback(() => {
+    if (roomUnsubRef.current) {
+      roomUnsubRef.current();
+      roomUnsubRef.current = null;
+    }
+    pendingOnlineRestoreRef.current = null;
+    clearSavedSession();
+    setOnlineRoom(null);
+    setRoomCode(null);
+    setIsOnline(false);
+    setIsHost(false);
+    setInvitedRoomCode(null);
+    setOnlineError('');
+    if (window.location.search.includes('room=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
+
   const handleCreateRoom = useCallback(async () => {
     if (!authUser) return;
     setOnlineBusy(true);
@@ -2718,6 +2916,9 @@ export default function App() {
   // Quick Rematch CTA (Local instant replay or Online fresh rematch room)
   const handleQuickRematch = useCallback(async () => {
     setVictoryText(null);
+    setVictorySummary(null);
+    setEmailStatus({ state: 'idle' });
+    autoEmailSentKeyRef.current = null;
     if (!isOnline) {
       startLocalGame();
       return;
@@ -3427,8 +3628,14 @@ export default function App() {
       {/* ================= MODALS ================= */}
       <SetupModal
         open={setupOpen}
-        canDismiss={gameActive}
-        onClose={() => setSetupOpen(false)}
+        canDismiss={true}
+        onClose={() => {
+          setSetupOpen(false);
+          setOnlineError('');
+          if (!isOnline && window.location.search.includes('room=')) {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }}
         localPlayerName={localPlayerName}
         onLocalPlayerNameChange={setLocalPlayerName}
         p1AvatarId={p1AvatarId}
@@ -3467,6 +3674,7 @@ export default function App() {
         copiedCode={copiedCode}
         onCopyInviteLink={() => void handleCopyInviteLink()}
         copiedLink={copiedLink}
+        onLeaveRoomLobby={handleLeaveRoomLobby}
       />
 
       <TileModal
@@ -3573,10 +3781,17 @@ export default function App() {
       <VictoryModal
         winnerText={victoryText}
         isOnline={isOnline}
+        authUser={authUser}
+        emailStatus={emailStatus}
+        onSendWinningsEmail={handleSendWinningsEmail}
+        onSignInForEmail={() => void handleSignInForVictoryEmail()}
         onQuickRematch={() => void handleQuickRematch()}
         onPlayAgain={() => {
           clearSavedSession();
           setVictoryText(null);
+          setVictorySummary(null);
+          setEmailStatus({ state: 'idle' });
+          autoEmailSentKeyRef.current = null;
           setSetupOpen(true);
         }}
       />

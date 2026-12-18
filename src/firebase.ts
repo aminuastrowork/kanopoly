@@ -37,6 +37,7 @@ import type {
   VoicePeer,
   VoiceSignal,
   VoiceSignalType,
+  WinningsEmailPayload,
 } from './types';
 
 const app = initializeApp(firebaseConfig);
@@ -725,4 +726,62 @@ export async function deleteVoiceSignal(code: string, signalId: string): Promise
     // Ignore if already deleted
   }
 }
+
+/* ==================== RESEND WINNINGS EMAIL API ==================== */
+
+export async function sendWinningsEmail(
+  user: User,
+  payload: WinningsEmailPayload
+): Promise<{ ok: boolean; sentTo?: string; configured?: boolean; error?: string }> {
+  try {
+    const idToken = await user.getIdToken();
+    const response = await fetch('/api/send-winnings-email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        winnerName: payload.winnerName,
+        winnerEmoji: payload.winnerEmoji,
+        netWorth: payload.netWorth,
+        cash: payload.cash,
+        propertyCount: payload.propertyCount,
+        turns: payload.turns,
+        deals: payload.deals,
+        matchMode: payload.matchMode,
+        isOnline: payload.isOnline,
+        roomCode: payload.roomCode || null,
+        standings: payload.standings,
+      }),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      sentTo?: string;
+      configured?: boolean;
+      error?: string;
+    };
+
+    if (!response.ok || !data.ok) {
+      return {
+        ok: false,
+        configured: data.configured,
+        error: data.error || 'Could not send winnings email right now.',
+      };
+    }
+
+    return {
+      ok: true,
+      configured: true,
+      sentTo: data.sentTo || user.email || undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Network error while contacting the winnings email service.',
+    };
+  }
+}
+
 

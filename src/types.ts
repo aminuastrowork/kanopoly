@@ -242,3 +242,34 @@ export interface VoiceSignal {
   payload: string;
 }
 
+export interface StandingEmailItem {
+  name: string;
+  emoji: string;
+  netWorth: number;
+  cash: number;
+  properties: number;
+  bankrupt: boolean;
+}
+
+export interface WinningsEmailPayload {
+  winnerName: string;
+  winnerEmoji: string;
+  netWorth: number;
+  cash: number;
+  propertyCount: number;
+  turns: number;
+  deals: number;
+  matchMode: MatchFormat;
+  isOnline: boolean;
+  roomCode?: string | null;
+  standings: StandingEmailItem[];
+  isCurrentUserWinner: boolean;
+}
+
+export interface EmailDeliveryStatus {
+  state: 'idle' | 'sending' | 'sent' | 'unconfigured' | 'error';
+  message?: string;
+  sentTo?: string;
+}
+
+
