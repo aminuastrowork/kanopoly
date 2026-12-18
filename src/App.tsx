@@ -2449,7 +2449,20 @@ export default function App() {
         }
       },
       (err) => {
-        setOnlineError(err.message || 'Connection lost to online room.');
+        const raw = err.message || '';
+        if (raw.includes('Missing or insufficient permissions')) {
+          clearSavedSession();
+          setOnlineRoom(null);
+          setRoomCode(null);
+          setIsOnline(false);
+          setGameActive(false);
+          setSetupOpen(true);
+          setOnlineError(
+            `Room ${code} is full (4/4), finished, or restricted to its existing players.`
+          );
+        } else {
+          setOnlineError(raw || 'Connection lost to online room.');
+        }
       },
       () => {
         // Room was removed or no longer exists; clean up stale session
@@ -2649,7 +2662,14 @@ export default function App() {
       setInvitedRoomCode(null);
       attachRoomSubscription(code, authUser.uid);
     } catch (err) {
-      setOnlineError(err instanceof Error ? err.message : 'Unable to join room.');
+      const raw = err instanceof Error ? err.message : '';
+      if (raw.includes('Missing or insufficient permissions')) {
+        setOnlineError(
+          `Room ${code} is already full (4/4) or has finished. Create a new room or ask the host for an open room code.`
+        );
+      } else {
+        setOnlineError(raw || 'Unable to join room.');
+      }
     } finally {
       setOnlineBusy(false);
     }

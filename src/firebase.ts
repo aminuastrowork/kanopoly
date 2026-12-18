@@ -220,8 +220,11 @@ export async function joinFirestoreRoom(
     return { playerId: existingPlayer.id, room: data };
   }
 
-  if (data.status !== 'lobby') {
-    throw new Error('This match has already started.');
+  if (data.status === 'finished') {
+    throw new Error('This match has already finished. Ask the host for a new room code.');
+  }
+  if (data.status !== 'lobby' && data.status !== 'playing') {
+    throw new Error('This room is no longer accepting new players.');
   }
   if (data.memberUids.length >= 4 || data.players.length >= 4) {
     throw new Error('This room is already full (max 4 players).');
@@ -238,6 +241,7 @@ export async function joinFirestoreRoom(
     pos: 0,
     inJail: false,
     jailTurns: 0,
+    jailFreeCards: 0,
     bankrupt: false,
     isAI: false,
     investments: {},

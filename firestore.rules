@@ -100,8 +100,8 @@ service cloud.firestore {
     }
 
     function isJoinRoomAction() {
-      return existing().status == 'lobby'
-        && incoming().status == 'lobby'
+      return existing().status in ['lobby', 'playing']
+        && incoming().status == existing().status
         && existing().memberUids.size() < 4
         && !(request.auth.uid in existing().memberUids)
         && request.auth.uid in incoming().memberUids
@@ -238,7 +238,12 @@ service cloud.firestore {
     match /rooms/{roomCode} {
       allow get: if isVerified()
         && isValidRoomCode(roomCode)
-        && (resource == null || resource.data.status == 'lobby' || request.auth.uid in resource.data.memberUids);
+        && (
+          resource == null
+          || resource.data.status == 'lobby'
+          || (resource.data.status == 'playing' && resource.data.memberUids.size() < 4)
+          || request.auth.uid in resource.data.memberUids
+        );
 
       allow list: if isVerified()
         && request.auth.uid in resource.data.memberUids;
