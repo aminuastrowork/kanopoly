@@ -341,7 +341,8 @@ export async function pushFirestoreRoomState(
 export function subscribeToRoom(
   code: string,
   onData: (room: OnlineRoomDoc) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onNotFound?: () => void
 ): Unsubscribe {
   const normalizedCode = code.trim().toUpperCase();
   const path = `rooms/${normalizedCode}`;
@@ -351,6 +352,8 @@ export function subscribeToRoom(
     (snap) => {
       if (snap.exists()) {
         onData(snap.data() as OnlineRoomDoc);
+      } else if (onNotFound) {
+        onNotFound();
       }
     },
     (error) => {

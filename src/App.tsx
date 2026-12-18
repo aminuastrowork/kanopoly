@@ -85,6 +85,15 @@ import {
   TRIBUNAL_FINE,
   WEALTH_GOAL,
 } from './gameData';
+import {
+  clearSavedSession,
+  loadSavedPrefs,
+  loadSavedSession,
+  saveLocalSession,
+  saveOnlineSession,
+  savePlayerPrefs,
+  type SavedOnlineSession,
+} from './gameStorage';
 import type {
   AuctionState,
   ChatMessage,
@@ -259,41 +268,88 @@ function settleBankruptAssets(
 }
 
 export default function App() {
-  // Core Game State
-  const [players, setPlayers] = useState<Player[]>([]);
-  const [owners, setOwners] = useState<Record<number, PropertyOwnership>>({});
-  const [currentPlayerIdx, setCurrentPlayerIdx] = useState(0);
-  const [durbarPot, setDurbarPot] = useState(0);
-  const [hasRolled, setHasRolled] = useState(false);
-  const [doublesStreak, setDoublesStreak] = useState(0);
-  const [lastCreditorId, setLastCreditorId] = useState<number | null>(null);
+  // Hydrate saved match & player preferences once on mount (prevents lobby flash on refresh)
+  const bootRef = useRef<{
+    local: ReturnType<typeof loadSavedSession> extends infer T
+      ? Extract<T, { mode: 'local' }> | null
+      : null;
+    online: SavedOnlineSession | null;
+    prefs: ReturnType<typeof loadSavedPrefs>;
+    hasUrlInvite: boolean;
+  } | null>(null);
+
+  if (bootRef.current === null) {
+    let hasUrlInvite = false;
+    try {
+      const invited = new URLSearchParams(window.location.search).get('room')?.trim().toUpperCase();
+      hasUrlInvite = Boolean(invited && /^[A-Z2-9]{4}$/.test(invited));
+    } catch {
+      hasUrlInvite = false;
+    }
+    const saved = hasUrlInvite ? null : loadSavedSession();
+    bootRef.current = {
+      local: saved && saved.mode === 'local' ? saved : null,
+      online: saved && saved.mode === 'online' ? saved : null,
+      prefs: loadSavedPrefs(),
+      hasUrlInvite,
+    };
+  }
+  const boot = bootRef.current;
+
+  // Core Game State (automatically restored if a saved local match exists)
+  const [players, setPlayers] = useState<Player[]>(() => boot.local?.players ?? []);
+  const [owners, setOwners] = useState<Record<number, PropertyOwnership>>(
+    () => boot.local?.owners ?? {}
+  );
+  const [currentPlayerIdx, setCurrentPlayerIdx] = useState(
+    () => boot.local?.currentPlayerIdx ?? 0
+  );
+  const [durbarPot, setDurbarPot] = useState(() => boot.local?.durbarPot ?? 0);
+  const [hasRolled, setHasRolled] = useState(() => boot.local?.hasRolled ?? false);
+  const [doublesStreak, setDoublesStreak] = useState(() => boot.local?.doublesStreak ?? 0);
+  const [lastCreditorId, setLastCreditorId] = useState<number | null>(
+    () => boot.local?.lastCreditorId ?? null
+  );
   const [isBusy, setIsBusy] = useState(false);
-  const [gameActive, setGameActive] = useState(false);
-  const [lastDice, setLastDice] = useState<[number, number]>([4, 3]);
+  const [gameActive, setGameActive] = useState(() => Boolean(boot.local));
+  const [lastDice, setLastDice] = useState<[number, number]>(
+    () => boot.local?.lastDice ?? [4, 3]
+  );
   const [isSpinningDice, setIsSpinningDice] = useState(false);
   const [diceSpinSeed, setDiceSpinSeed] = useState(0);
   const [hoppingPlayerId, setHoppingPlayerId] = useState<number | null>(null);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [sessionStats, setSessionStats] = useState<SessionStats>({
-    turns: 0,
-    deals: 0,
-    highestNet: STARTING_CASH,
-  });
-  const [moveHistory, setMoveHistory] = useState<GameSnapshot[]>([]);
+  const [logs, setLogs] = useState<LogEntry[]>(() => boot.local?.logs ?? []);
+  const [sessionStats, setSessionStats] = useState<SessionStats>(
+    () =>
+      boot.local?.sessionStats ?? {
+        turns: 0,
+        deals: 0,
+        highestNet: STARTING_CASH,
+      }
+  );
+  const [moveHistory, setMoveHistory] = useState<GameSnapshot[]>(
+    () => boot.local?.moveHistory ?? []
+  );
 
   // Pacing, Floating Feedback, Auctions & Negotiation
-  const [matchFormat, setMatchFormat] = useState<MatchFormat>('classic');
-  const [roundCount, setRoundCount] = useState(0);
+  const [matchFormat, setMatchFormat] = useState<MatchFormat>(
+    () => boot.local?.matchFormat ?? boot.online?.matchFormat ?? boot.prefs.matchFormat ?? 'classic'
+  );
+  const [roundCount, setRoundCount] = useState(() => boot.local?.roundCount ?? 0);
   const [floatingEffects, setFloatingEffects] = useState<FloatingEffect[]>([]);
   const [auction, setAuction] = useState<AuctionState | null>(null);
   const [tradeOpen, setTradeOpen] = useState(false);
   const [counterFrom, setCounterFrom] = useState<TradeOffer | null>(null);
   const [tradeFeedback, setTradeFeedback] = useState('');
-  const [pendingTrade, setPendingTrade] = useState<TradeOffer | null>(null);
+  const [pendingTrade, setPendingTrade] = useState<TradeOffer | null>(
+    () => boot.local?.pendingTrade ?? null
+  );
 
   // UI & Modal State
-  const [setupOpen, setSetupOpen] = useState(true);
-  const [initialLobbyTab, setInitialLobbyTab] = useState<'local' | 'online'>('local');
+  const [setupOpen, setSetupOpen] = useState(() => !boot.local);
+  const [initialLobbyTab, setInitialLobbyTab] = useState<'local' | 'online'>(() =>
+    boot.online ? 'online' : 'local'
+  );
   const [invitedRoomCode, setInvitedRoomCode] = useState<string | null>(null);
   const [tileModalState, setTileModalState] = useState<{
     spaceId: number | null;
@@ -307,26 +363,32 @@ export default function App() {
   const [victoryText, setVictoryText] = useState<string | null>(null);
   const [mobileSection, setMobileSection] = useState<'board' | 'ledger' | 'feed'>('board');
   const [commsTab, setCommsTab] = useState<'chat' | 'activity'>('chat');
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
+    () => boot.local?.chatMessages ?? []
+  );
   const [unreadChatCount, setUnreadChatCount] = useState(0);
-  const lastSeenChatCountRef = useRef(0);
+  const lastSeenChatCountRef = useRef(boot.local?.chatMessages?.length ?? 0);
 
-  // Lobby Configuration (Custom Avatars & Color Themes)
-  const [localPlayerName, setLocalPlayerName] = useState('Sarkin Trade');
-  const [p1AvatarId, setP1AvatarId] = useState('dala');
-  const [p1ThemeId, setP1ThemeId] = useState('royal-gold');
-  const [p2PlayerName, setP2PlayerName] = useState('Player 2');
-  const [p2AvatarId, setP2AvatarId] = useState('plane');
-  const [p2ThemeId, setP2ThemeId] = useState('enovate-cyan');
-  const [localMode, setLocalMode] = useState<LocalModeOption>('2ai');
+  // Lobby Configuration (Custom Avatars & Color Themes — restored from saved prefs)
+  const [localPlayerName, setLocalPlayerName] = useState(
+    () => boot.prefs.localPlayerName || 'Sarkin Trade'
+  );
+  const [p1AvatarId, setP1AvatarId] = useState(() => boot.prefs.p1AvatarId || 'dala');
+  const [p1ThemeId, setP1ThemeId] = useState(() => boot.prefs.p1ThemeId || 'royal-gold');
+  const [p2PlayerName, setP2PlayerName] = useState(() => boot.prefs.p2PlayerName || 'Player 2');
+  const [p2AvatarId, setP2AvatarId] = useState(() => boot.prefs.p2AvatarId || 'plane');
+  const [p2ThemeId, setP2ThemeId] = useState(() => boot.prefs.p2ThemeId || 'enovate-cyan');
+  const [localMode, setLocalMode] = useState<LocalModeOption>(
+    () => boot.local?.localMode ?? boot.prefs.localMode ?? '2ai'
+  );
 
   // Camera & Audio (Crisp gentle 3D tilt on mobile screens)
-  const [is3D, setIs3D] = useState(true);
+  const [is3D, setIs3D] = useState(() => boot.prefs.is3D ?? true);
   const [camRotX, setCamRotX] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth < 640 ? 12 : 32
   );
   const [camRotZ, setCamRotZ] = useState(0);
-  const [soundMuted, setSoundMuted] = useState(false);
+  const [soundMuted, setSoundMuted] = useState(() => boot.prefs.soundMuted ?? false);
 
   // Firebase Auth & Online Multiplayer State
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -336,7 +398,9 @@ export default function App() {
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [myPlayerId, setMyPlayerId] = useState(0);
   const [isHost, setIsHost] = useState(false);
-  const [onlinePlayerName, setOnlinePlayerName] = useState('Kano Trader');
+  const [onlinePlayerName, setOnlinePlayerName] = useState(
+    () => boot.prefs.onlinePlayerName || 'Kano Trader'
+  );
   const [joinCode, setJoinCode] = useState('');
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
@@ -347,9 +411,10 @@ export default function App() {
   const [hallOfFame, setHallOfFame] = useState<HallOfFameEntry[]>(() => loadLocalHof());
   const [loadingHof, setLoadingHof] = useState(false);
 
-  // Refs for safe async animations & cancellation
+  // Refs for safe async animations, cancellation & online session auto-restore
   const sessionTokenRef = useRef(0);
   const roomUnsubRef = useRef<Unsubscribe | null>(null);
+  const pendingOnlineRestoreRef = useRef<SavedOnlineSession | null>(boot.online);
   const soundMutedRef = useRef(soundMuted);
   soundMutedRef.current = soundMuted;
 
@@ -2208,6 +2273,7 @@ export default function App() {
           setSetupOpen(false);
         } else if (docData.status === 'finished') {
           setGameActive(false);
+          clearSavedSession();
           if (docData.winnerName) {
             setVictoryText(`${docData.winnerName} won the online Kanopoly 3D match!`);
           }
@@ -2215,9 +2281,125 @@ export default function App() {
       },
       (err) => {
         setOnlineError(err.message || 'Connection lost to online room.');
+      },
+      () => {
+        // Room was removed or no longer exists; clean up stale session
+        clearSavedSession();
+        setOnlineRoom(null);
+        setRoomCode(null);
+        setIsOnline(false);
+        setGameActive(false);
+        setSetupOpen(true);
       }
     );
   }, []);
+
+  // Auto-reconnect to a saved Online Room once Firebase Auth restores the user
+  useEffect(() => {
+    const savedOnline = pendingOnlineRestoreRef.current;
+    if (!savedOnline || !authUser) return;
+    if (savedOnline.uid !== authUser.uid) {
+      pendingOnlineRestoreRef.current = null;
+      return;
+    }
+    pendingOnlineRestoreRef.current = null;
+    setRoomCode(savedOnline.roomCode);
+    setIsOnline(true);
+    setMyPlayerId(savedOnline.myPlayerId);
+    setIsHost(savedOnline.isHost);
+    attachRoomSubscription(savedOnline.roomCode, authUser.uid);
+  }, [authUser, attachRoomSubscription]);
+
+  // Automatic persistence: save active local match, active online room pointer, or clear on match finish
+  useEffect(() => {
+    if (victoryText) {
+      clearSavedSession();
+      return;
+    }
+    if (isOnline && roomCode && authUser) {
+      saveOnlineSession({
+        roomCode,
+        uid: authUser.uid,
+        myPlayerId,
+        isHost,
+        matchFormat,
+      });
+      return;
+    }
+    if (gameActive && !isOnline && players.length >= 2) {
+      saveLocalSession({
+        players,
+        owners,
+        currentPlayerIdx,
+        durbarPot,
+        hasRolled,
+        doublesStreak,
+        lastCreditorId,
+        lastDice,
+        logs,
+        chatMessages,
+        sessionStats,
+        roundCount,
+        matchFormat,
+        localMode,
+        pendingTrade,
+        moveHistory,
+      });
+    }
+  }, [
+    victoryText,
+    isOnline,
+    roomCode,
+    authUser,
+    myPlayerId,
+    isHost,
+    matchFormat,
+    gameActive,
+    players,
+    owners,
+    currentPlayerIdx,
+    durbarPot,
+    hasRolled,
+    doublesStreak,
+    lastCreditorId,
+    lastDice,
+    logs,
+    chatMessages,
+    sessionStats,
+    roundCount,
+    localMode,
+    pendingTrade,
+    moveHistory,
+  ]);
+
+  // Persist player customization & UI preferences across refreshes
+  useEffect(() => {
+    savePlayerPrefs({
+      localPlayerName,
+      p1AvatarId,
+      p1ThemeId,
+      p2PlayerName,
+      p2AvatarId,
+      p2ThemeId,
+      localMode,
+      matchFormat,
+      soundMuted,
+      is3D,
+      onlinePlayerName,
+    });
+  }, [
+    localPlayerName,
+    p1AvatarId,
+    p1ThemeId,
+    p2PlayerName,
+    p2AvatarId,
+    p2ThemeId,
+    localMode,
+    matchFormat,
+    soundMuted,
+    is3D,
+    onlinePlayerName,
+  ]);
 
   const handleGoogleSignIn = useCallback(async () => {
     setAuthLoading(true);
@@ -2236,6 +2418,8 @@ export default function App() {
       roomUnsubRef.current();
       roomUnsubRef.current = null;
     }
+    pendingOnlineRestoreRef.current = null;
+    clearSavedSession();
     setOnlineRoom(null);
     setRoomCode(null);
     setIsOnline(false);
@@ -3175,7 +3359,6 @@ export default function App() {
         onUndo={handleUndo}
         onLobby={() => {
           setIsPaused(false);
-          setGameActive(false);
           setSetupOpen(true);
         }}
       />
@@ -3185,6 +3368,7 @@ export default function App() {
         isOnline={isOnline}
         onQuickRematch={() => void handleQuickRematch()}
         onPlayAgain={() => {
+          clearSavedSession();
           setVictoryText(null);
           setSetupOpen(true);
         }}
