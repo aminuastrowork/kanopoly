@@ -31,6 +31,16 @@ service cloud.firestore {
       return code is string && code.size() == 4 && code.matches('^[A-Z2-9]{4}$');
     }
 
+    function isRoomMember(roomCode) {
+      return exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids;
+    }
+
+    function isRoomMemberUid(roomCode, targetUid) {
+      return exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && targetUid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids;
+    }
+
     // ==================== ROOM VALIDATION BLUEPRINT ====================
     function isValidRoom(data, roomCode) {
       return data.keys().hasAll([
@@ -120,6 +130,79 @@ service cloud.firestore {
         ]);
     }
 
+    // ==================== CHAT & VOICE VALIDATION BLUEPRINTS ====================
+    function isValidRoomMessage(data) {
+      return data.keys().hasAll([
+          'uid', 'senderId', 'senderName', 'senderEmoji', 'senderColor', 'text', 'kind', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'senderId', 'senderName', 'senderEmoji', 'senderColor', 'text', 'kind', 'createdAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.senderId is int
+        && data.senderId >= 0
+        && data.senderId <= 3
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 24
+        && data.senderEmoji is string
+        && data.senderEmoji.size() >= 1
+        && data.senderEmoji.size() <= 8
+        && data.senderColor is string
+        && data.senderColor.size() >= 4
+        && data.senderColor.size() <= 16
+        && data.senderColor.matches('^#[0-9a-fA-F]{3,8}$')
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 240
+        && data.kind is string
+        && data.kind in ['chat', 'offer', 'system']
+        && data.createdAt == request.time;
+    }
+
+    function isValidVoicePeer(data, peerUid) {
+      return data.keys().hasAll([
+          'uid', 'playerId', 'playerName', 'emoji', 'muted', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'playerId', 'playerName', 'emoji', 'muted', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == peerUid
+        && data.playerId is int
+        && data.playerId >= 0
+        && data.playerId <= 3
+        && data.playerName is string
+        && data.playerName.size() >= 1
+        && data.playerName.size() <= 24
+        && data.emoji is string
+        && data.emoji.size() >= 1
+        && data.emoji.size() <= 8
+        && data.muted is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidVoiceSignal(data) {
+      return data.keys().hasAll([
+          'fromUid', 'toUid', 'type', 'payload', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'toUid', 'type', 'payload', 'createdAt'
+        ])
+        && isValidId(data.fromUid)
+        && data.fromUid == request.auth.uid
+        && isValidId(data.toUid)
+        && data.toUid != request.auth.uid
+        && data.type is string
+        && data.type in ['offer', 'answer', 'ice']
+        && data.payload is string
+        && data.payload.size() >= 1
+        && data.payload.size() <= 8192
+        && data.createdAt == request.time;
+    }
+
     // ==================== LEADERBOARD VALIDATION BLUEPRINT ====================
     function isValidLeaderboardEntry(data) {
       return data.keys().hasAll([
@@ -187,6 +270,96 @@ service cloud.firestore {
       allow delete: if isVerified()
         && isValidRoomCode(roomCode)
         && existing().hostUid == request.auth.uid;
+
+      // Subcollection: /rooms/{roomCode}/messages/{messageId}
+      match /messages/{messageId} {
+        allow get: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(messageId)
+          && isRoomMember(roomCode);
+
+        allow list: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isRoomMember(roomCode);
+
+        allow create: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(messageId)
+          && isValidRoomMessage(incoming())
+          && isRoomMember(roomCode);
+
+        allow update: if false;
+
+        allow delete: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(messageId)
+          && existing().uid == request.auth.uid
+          && isRoomMember(roomCode);
+      }
+
+      // Subcollection: /rooms/{roomCode}/voicePeers/{peerUid}
+      match /voicePeers/{peerUid} {
+        allow get: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(peerUid)
+          && isRoomMember(roomCode);
+
+        allow list: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isRoomMember(roomCode);
+
+        allow create: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(peerUid)
+          && peerUid == request.auth.uid
+          && isValidVoicePeer(incoming(), peerUid)
+          && isRoomMember(roomCode);
+
+        allow update: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(peerUid)
+          && peerUid == request.auth.uid
+          && isValidVoicePeer(incoming(), peerUid)
+          && incoming().uid == existing().uid
+          && incoming().playerId == existing().playerId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['muted', 'playerName', 'emoji', 'updatedAt'])
+          && isRoomMember(roomCode);
+
+        allow delete: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(peerUid)
+          && peerUid == request.auth.uid
+          && isRoomMember(roomCode);
+      }
+
+      // Subcollection: /rooms/{roomCode}/voiceSignals/{signalId}
+      match /voiceSignals/{signalId} {
+        allow get: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(signalId)
+          && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid)
+          && isRoomMember(roomCode);
+
+        allow list: if isVerified()
+          && isValidRoomCode(roomCode)
+          && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid)
+          && isRoomMember(roomCode);
+
+        allow create: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(signalId)
+          && isValidVoiceSignal(incoming())
+          && isRoomMember(roomCode)
+          && isRoomMemberUid(roomCode, incoming().toUid);
+
+        allow update: if false;
+
+        allow delete: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(signalId)
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid)
+          && isRoomMember(roomCode);
+      }
     }
 
     // ==================== COLLECTION: /leaderboard/{entryId} ====================

@@ -1,17 +1,28 @@
 import React from 'react';
-import { ArrowLeftRight } from 'lucide-react';
+import { ArrowLeftRight, MessageSquare, ScrollText } from 'lucide-react';
 import { calcNetWorth, fmtShort } from '../gameData';
-import type { LogEntry, LogTone, Player, PropertyOwnership } from '../types';
+import type { VoiceChatController } from '../hooks/useVoiceChat';
+import type { ChatMessage, LogEntry, LogTone, Player, PropertyOwnership } from '../types';
+import { ChatVoicePanel } from './ChatVoicePanel';
 
 interface KasuwaSidebarProps {
   players: Player[];
   owners: Record<number, PropertyOwnership>;
   currentPlayerIdx: number;
+  localPlayer: Player | undefined;
   isOnline: boolean;
   roomCode: string | null;
   logs: LogEntry[];
+  chatMessages: ChatMessage[];
+  unreadChatCount: number;
+  commsTab: 'chat' | 'activity';
+  onCommsTabChange: (tab: 'chat' | 'activity') => void;
+  voice: VoiceChatController;
+  canSendChat: boolean;
+  onSendChat: (text: string) => void;
   onOpenInvest: () => void;
   onOpenTrade: () => void;
+  onOpenOnlineLobby: () => void;
   canTrade: boolean;
   mobileSection?: 'board' | 'ledger' | 'feed';
 }
@@ -28,11 +39,20 @@ export const KasuwaSidebar: React.FC<KasuwaSidebarProps> = ({
   players,
   owners,
   currentPlayerIdx,
+  localPlayer,
   isOnline,
   roomCode,
   logs,
+  chatMessages,
+  unreadChatCount,
+  commsTab,
+  onCommsTabChange,
+  voice,
+  canSendChat,
+  onSendChat,
   onOpenInvest,
   onOpenTrade,
+  onOpenOnlineLobby,
   canTrade,
   mobileSection = 'board',
 }) => {
@@ -171,46 +191,87 @@ export const KasuwaSidebar: React.FC<KasuwaSidebarProps> = ({
         )}
       </div>
 
-      {/* Market Activity Feed */}
+      {/* Negotiation Chat & Voice / Market Activity Tabbed Card */}
       <div className={`${showFeedMobile ? 'block' : 'hidden lg:block'} panel-glass rounded-2xl p-4`}>
         <div className="flex items-center justify-between gap-2 mb-3">
-          <h3 className="font-royal text-sm font-bold text-[#f2d06b] tracking-wider">
-            Market Activity
-          </h3>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#07131e] border border-[#d4af37]/25 flex-1">
             <button
               type="button"
-              onClick={onOpenTrade}
-              disabled={!canTrade}
-              className="text-xs font-semibold text-[#f2d06b] hover:underline disabled:opacity-35 whitespace-nowrap cursor-pointer py-1"
+              onClick={() => onCommsTabChange('chat')}
+              className={`min-h-[34px] px-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                commsTab === 'chat'
+                  ? 'bg-[#d4af37] text-[#161005]'
+                  : 'text-[#e7dcc5]/80 hover:text-white'
+              }`}
             >
-              Trade Desk
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+              <span>Chat &amp; Voice</span>
+              {(voice.joined || voice.peers.length > 0) && (
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    voice.joined ? 'bg-[#10b981]' : 'bg-[#00e5ff]'
+                  }`}
+                />
+              )}
+              {unreadChatCount > 0 && commsTab !== 'chat' && (
+                <span className="px-1.5 py-0.5 rounded-md bg-[#00e5ff] text-[#031922] text-[10px] font-mono-num font-extrabold leading-none">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
-              onClick={onOpenInvest}
-              className="text-xs font-semibold text-[#22d3ee] hover:underline whitespace-nowrap cursor-pointer py-1"
+              onClick={() => onCommsTabChange('activity')}
+              className={`min-h-[34px] px-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                commsTab === 'activity'
+                  ? 'bg-[#1e3a5f] text-[#f2d06b] border border-[#d4af37]/40'
+                  : 'text-[#e7dcc5]/80 hover:text-white'
+              }`}
             >
-              Open Exchange
+              <ScrollText className="w-3.5 h-3.5 shrink-0" />
+              <span>Activity</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenInvest}
+            className="text-xs font-semibold text-[#22d3ee] hover:underline whitespace-nowrap cursor-pointer py-1 pl-1 shrink-0"
+          >
+            Exchange
+          </button>
         </div>
 
-        <div className="custom-scroll max-h-60 overflow-y-auto space-y-1.5 text-xs pr-1">
-          {logs.length === 0 ? (
-            <div className="text-[#e7dcc5]/55 italic text-xs py-2">No market activity yet.</div>
-          ) : (
-            logs.map((entry) => (
-              <div
-                key={entry.id}
-                className={`px-3 py-2 rounded-lg bg-[#07131e]/70 border ${LOG_TONE_CLASSES[entry.tone]} flex justify-between gap-2.5`}
-              >
-                <span className="leading-snug">{entry.msg}</span>
-                <span className="text-[10px] font-mono-num opacity-55 shrink-0">{entry.time}</span>
-              </div>
-            ))
-          )}
-        </div>
+        {commsTab === 'chat' ? (
+          <ChatVoicePanel
+            messages={chatMessages}
+            localPlayer={localPlayer}
+            isOnline={isOnline}
+            roomCode={roomCode}
+            canSend={canSendChat}
+            canTrade={canTrade}
+            voice={voice}
+            onSendMessage={onSendChat}
+            onOpenTrade={onOpenTrade}
+            onOpenOnlineLobby={onOpenOnlineLobby}
+          />
+        ) : (
+          <div className="custom-scroll max-h-72 overflow-y-auto space-y-1.5 text-xs pr-1">
+            {logs.length === 0 ? (
+              <div className="text-[#e7dcc5]/55 italic text-xs py-2">No market activity yet.</div>
+            ) : (
+              logs.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`px-3 py-2 rounded-lg bg-[#07131e]/70 border ${LOG_TONE_CLASSES[entry.tone]} flex justify-between gap-2.5`}
+                >
+                  <span className="leading-snug">{entry.msg}</span>
+                  <span className="text-[10px] font-mono-num opacity-55 shrink-0">{entry.time}</span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );

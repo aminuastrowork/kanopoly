@@ -7,9 +7,11 @@ import {
   Box,
   Crosshair,
   LayoutGrid,
+  MessageSquare,
+  Mic,
+  MicOff,
   Pause,
   RotateCcw,
-  ScrollText,
   TrendingUp,
   Trophy,
   Users,
@@ -47,11 +49,14 @@ import {
   joinFirestoreRoom,
   pushFirestoreRoomState,
   recordCloudHallOfFame,
+  sendRoomMessage,
   signInWithGoogle,
   signOutUser,
   startFirestoreRoomMatch,
   subscribeToRoom,
+  subscribeToRoomMessages,
 } from './firebase';
+import { useVoiceChat } from './hooks/useVoiceChat';
 import {
   AMANA_CARDS,
   buildCustomToken,
@@ -65,6 +70,7 @@ import {
   fmtShort,
   genRoomCode,
   getMortgageValue,
+  getStructureLabel,
   getStructureRefund,
   getUnmortgageCost,
   GO_SALARY,
@@ -81,6 +87,8 @@ import {
 } from './gameData';
 import type {
   AuctionState,
+  ChatMessage,
+  ChatMessageKind,
   DrawnCardState,
   FloatingEffect,
   GameSnapshot,
@@ -298,13 +306,17 @@ export default function App() {
   const [isPaused, setIsPaused] = useState(false);
   const [victoryText, setVictoryText] = useState<string | null>(null);
   const [mobileSection, setMobileSection] = useState<'board' | 'ledger' | 'feed'>('board');
+  const [commsTab, setCommsTab] = useState<'chat' | 'activity'>('chat');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const lastSeenChatCountRef = useRef(0);
 
   // Lobby Configuration (Custom Avatars & Color Themes)
   const [localPlayerName, setLocalPlayerName] = useState('Sarkin Trade');
   const [p1AvatarId, setP1AvatarId] = useState('dala');
   const [p1ThemeId, setP1ThemeId] = useState('royal-gold');
   const [p2PlayerName, setP2PlayerName] = useState('Player 2');
-  const [p2AvatarId, setP2AvatarId] = useState('dye');
+  const [p2AvatarId, setP2AvatarId] = useState('plane');
   const [p2ThemeId, setP2ThemeId] = useState('enovate-cyan');
   const [localMode, setLocalMode] = useState<LocalModeOption>('2ai');
 
@@ -643,6 +655,9 @@ export default function App() {
     setOnlineRoom(null);
     setIsHost(false);
     setMyPlayerId(0);
+    setChatMessages([]);
+    setUnreadChatCount(0);
+    lastSeenChatCountRef.current = 0;
 
     const name = localPlayerName.trim() || 'Sarkin Trade';
     const myToken = buildCustomToken(p1AvatarId, p1ThemeId);
@@ -1458,15 +1473,9 @@ export default function App() {
         [spaceId]: { ...info, level: nextLevel },
       };
 
-      const label = sp.flagship
-        ? 'Enovatelab Campus Tower'
-        : sp.tech
-          ? 'Tech Node'
-          : nextLevel === 3
-            ? 'Plaza Tower'
-            : 'Shago';
+      const label = getStructureLabel(sp, nextLevel);
       const nextLogs = [
-        makeLog(`${p.name} built a ${label} at ${sp.name}!`, 'cyan'),
+        makeLog(`${p.name} built ${label} at ${sp.name}!`, 'cyan'),
         ...s.logs,
       ].slice(0, 35);
 
@@ -1918,6 +1927,38 @@ export default function App() {
         s.isOnline
       );
 
+      const summaryText =
+        noteMsg ||
+        `Deal closed between ${from.name} & ${to.name} (Round ${offer.round || 1}).`;
+      const sNow = stateRef.current;
+      if (sNow.isOnline && sNow.roomCode && sNow.authUser) {
+        void sendRoomMessage(sNow.roomCode, sNow.authUser, {
+          senderId: from.id,
+          senderName: from.name,
+          senderEmoji: from.token.emoji,
+          senderColor: from.token.color,
+          text: summaryText,
+          kind: 'offer',
+        }).catch(() => {});
+      } else {
+        setChatMessages((prev) =>
+          [
+            ...prev,
+            {
+              id: `local_msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              senderId: from.id,
+              senderName: from.name,
+              senderEmoji: from.token.emoji,
+              senderColor: from.token.color,
+              text: summaryText,
+              kind: 'offer' as ChatMessageKind,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              createdAtMs: Date.now(),
+            },
+          ].slice(-50)
+        );
+      }
+
       await syncOnlineIfNeeded({
         players: nextPlayers,
         owners: nextOwners,
@@ -1975,16 +2016,39 @@ export default function App() {
       setPendingTrade(offer);
 
       const sender = s.players.find((p) => p.id === offer.fromId);
-      const nextLogs = [
-        makeLog(
-          `${sender?.name || 'Trader'} sent a Round ${offer.round || 1} ${
-            (offer.round || 1) > 1 ? 'counter-offer' : 'trade offer'
-          } to ${target.name}.`,
-          'cyan'
-        ),
-        ...s.logs,
-      ].slice(0, 35);
+      const offerSummary = `${sender?.name || 'Trader'} proposed a Round ${offer.round || 1} ${
+        (offer.round || 1) > 1 ? 'counter-offer' : 'trade'
+      } to ${target.name}${offer.note ? `: "${offer.note}"` : '.'}`;
+      const nextLogs = [makeLog(offerSummary, 'cyan'), ...s.logs].slice(0, 35);
       setLogs(nextLogs);
+
+      if (s.isOnline && s.roomCode && s.authUser && sender) {
+        void sendRoomMessage(s.roomCode, s.authUser, {
+          senderId: sender.id,
+          senderName: sender.name,
+          senderEmoji: sender.token.emoji,
+          senderColor: sender.token.color,
+          text: offerSummary,
+          kind: 'offer',
+        }).catch(() => {});
+      } else if (sender) {
+        setChatMessages((prev) =>
+          [
+            ...prev,
+            {
+              id: `local_msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              senderId: sender.id,
+              senderName: sender.name,
+              senderEmoji: sender.token.emoji,
+              senderColor: sender.token.color,
+              text: offerSummary,
+              kind: 'offer' as ChatMessageKind,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              createdAtMs: Date.now(),
+            },
+          ].slice(-50)
+        );
+      }
 
       await syncOnlineIfNeeded({
         players: s.players,
@@ -2373,8 +2437,96 @@ export default function App() {
   ]);
 
   const activePlayer = players[currentPlayerIdx];
+  const localChatPlayer = isOnline
+    ? players.find((p) => p.id === myPlayerId)
+    : activePlayer && !activePlayer.isAI
+      ? activePlayer
+      : players.find((p) => !p.isAI);
+
+  const voice = useVoiceChat({
+    isOnline,
+    roomCode,
+    authUser,
+    localPlayer: localChatPlayer,
+  });
+
+  // Real-time Firestore room chat subscription (online rooms)
+  useEffect(() => {
+    if (!isOnline || !roomCode || !authUser) return;
+    const unsub = subscribeToRoomMessages(
+      roomCode,
+      (msgs) => setChatMessages(msgs),
+      () => {}
+    );
+    return () => unsub();
+  }, [isOnline, roomCode, authUser]);
+
+  // Unread chat badge sync
+  useEffect(() => {
+    const isDesktopViewport = typeof window !== 'undefined' && window.innerWidth >= 1024;
+    const viewingChatNow =
+      commsTab === 'chat' && (isDesktopViewport || mobileSection === 'feed');
+    if (viewingChatNow) {
+      lastSeenChatCountRef.current = chatMessages.length;
+      setUnreadChatCount(0);
+    } else if (chatMessages.length > lastSeenChatCountRef.current) {
+      setUnreadChatCount(chatMessages.length - lastSeenChatCountRef.current);
+    } else if (chatMessages.length < lastSeenChatCountRef.current) {
+      lastSeenChatCountRef.current = chatMessages.length;
+      setUnreadChatCount(0);
+    }
+  }, [chatMessages.length, commsTab, mobileSection]);
+
+  const handleSendChatMessage = useCallback(
+    async (text: string) => {
+      const clean = text.trim().slice(0, 240);
+      if (!clean) return;
+      const s = stateRef.current;
+      const sender = s.isOnline
+        ? s.players.find((p) => p.id === s.myPlayerId)
+        : s.players[s.currentPlayerIdx] && !s.players[s.currentPlayerIdx].isAI
+          ? s.players[s.currentPlayerIdx]
+          : s.players.find((p) => !p.isAI);
+      if (!sender) return;
+
+      if (s.isOnline && s.roomCode && s.authUser) {
+        try {
+          await sendRoomMessage(s.roomCode, s.authUser, {
+            senderId: sender.id,
+            senderName: sender.name,
+            senderEmoji: sender.token.emoji,
+            senderColor: sender.token.color,
+            text: clean,
+            kind: 'chat',
+          });
+        } catch {
+          // Non-fatal
+        }
+      } else {
+        setChatMessages((prev) =>
+          [
+            ...prev,
+            {
+              id: `local_msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              senderId: sender.id,
+              senderName: sender.name,
+              senderEmoji: sender.token.emoji,
+              senderColor: sender.token.color,
+              text: clean,
+              kind: 'chat' as ChatMessageKind,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              createdAtMs: Date.now(),
+            },
+          ].slice(-50)
+        );
+      }
+    },
+    []
+  );
+
   const isMyTurn = !isOnline || (activePlayer ? activePlayer.id === myPlayerId : false);
   const canUndo = !isOnline && gameActive && !isBusy && !auction && moveHistory.length > 0;
+  const canSendChat = Boolean(gameActive && localChatPlayer);
   const canOpenTrade = Boolean(
     gameActive &&
       activePlayer &&
@@ -2460,6 +2612,34 @@ export default function App() {
 
           {/* Mobile Compact Utility Icons (replaces desktop second toolbar) */}
           <div className="flex lg:hidden items-center gap-1 shrink-0">
+            {isOnline && roomCode && (
+              <button
+                type="button"
+                onClick={() =>
+                  voice.joined ? void voice.toggleMute() : void voice.joinVoice()
+                }
+                aria-label={
+                  voice.joined
+                    ? voice.muted
+                      ? 'Unmute voice chat'
+                      : 'Mute voice chat'
+                    : 'Join live voice chat'
+                }
+                className={`inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg border transition cursor-pointer ${
+                  voice.joined
+                    ? voice.muted
+                      ? 'bg-[#2a1717] border-[#ef4444]/60 text-[#fca5a5]'
+                      : 'bg-[#0e3a4d] border-[#00e5ff] text-[#a5f3fc]'
+                    : 'bg-[#132940] border-[#06b6d4]/45 text-[#a5f3fc]'
+                }`}
+              >
+                {voice.joined && voice.muted ? (
+                  <MicOff className="w-4 h-4" />
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIs3D((prev) => !prev)}
@@ -2529,6 +2709,44 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {isOnline && roomCode && (
+              <button
+                type="button"
+                onClick={() =>
+                  voice.joined ? void voice.toggleMute() : void voice.joinVoice()
+                }
+                title={
+                  voice.joined
+                    ? voice.muted
+                      ? 'Unmute room voice mic'
+                      : 'Mute room voice mic'
+                    : 'Join room live voice chat'
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg text-xs font-semibold border transition whitespace-nowrap shrink-0 cursor-pointer ${
+                  voice.joined
+                    ? voice.muted
+                      ? 'bg-[#2a1717] border-[#ef4444]/60 text-[#fca5a5]'
+                      : 'bg-[#0e3a4d] border-[#00e5ff] text-[#a5f3fc]'
+                    : 'bg-[#132940] border-[#06b6d4]/50 text-[#a5f3fc] hover:border-[#00e5ff]'
+                }`}
+              >
+                {voice.joined && voice.muted ? (
+                  <MicOff className="w-3.5 h-3.5" />
+                ) : (
+                  <Mic className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {voice.joined
+                    ? voice.muted
+                      ? 'Mic Muted'
+                      : 'Voice Live'
+                    : voice.peers.length > 0
+                      ? `Voice (${voice.peers.length})`
+                      : 'Join Voice'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -2641,15 +2859,27 @@ export default function App() {
           players={players}
           owners={owners}
           currentPlayerIdx={currentPlayerIdx}
+          localPlayer={localChatPlayer}
           isOnline={isOnline}
           roomCode={roomCode}
           logs={logs}
+          chatMessages={chatMessages}
+          unreadChatCount={unreadChatCount}
+          commsTab={commsTab}
+          onCommsTabChange={setCommsTab}
+          voice={voice}
+          canSendChat={canSendChat}
+          onSendChat={(txt) => void handleSendChatMessage(txt)}
           mobileSection={mobileSection}
           onOpenInvest={() => setInvestOpen(true)}
           onOpenTrade={() => {
             setCounterFrom(null);
             setTradeFeedback('');
             setTradeOpen(true);
+          }}
+          onOpenOnlineLobby={() => {
+            setInitialLobbyTab('online');
+            setSetupOpen(true);
           }}
           canTrade={canOpenTrade}
         />
@@ -2790,13 +3020,30 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setMobileSection('feed')}
-            className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+            onClick={() => {
+              setMobileSection('feed');
+              setCommsTab('chat');
+            }}
+            className={`relative min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
               mobileSection === 'feed' ? 'text-[#f2d06b]' : 'text-[#e7dcc5]/65'
             }`}
           >
-            <ScrollText className="w-4 h-4" />
-            <span>Activity</span>
+            <div className="relative">
+              <MessageSquare className="w-4 h-4" />
+              {(voice.joined || voice.peers.length > 0) && (
+                <span
+                  className={`absolute -top-1 -right-1.5 w-2 h-2 rounded-full ${
+                    voice.joined ? 'bg-[#10b981]' : 'bg-[#00e5ff]'
+                  }`}
+                />
+              )}
+              {unreadChatCount > 0 && mobileSection !== 'feed' && (
+                <span className="absolute -top-1.5 -right-2.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[#00e5ff] text-[#031922] text-[9px] font-mono-num font-extrabold flex items-center justify-center">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
+            </div>
+            <span>Chat</span>
           </button>
         </nav>
       </div>

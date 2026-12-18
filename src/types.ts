@@ -26,18 +26,18 @@ export interface TokenDef {
 }
 
 export type GroupKey =
-  | 'brown'
-  | 'craft'
+  | 'market'
+  | 'education'
   | 'transit'
-  | 'agro'
-  | 'retail'
-  | 'industry'
-  | 'prime'
+  | 'health'
+  | 'mall'
+  | 'bank'
   | 'tech';
 
 export interface GroupDef {
   label: string;
   color: string;
+  structureNames: [string, string, string];
 }
 
 export type SpaceType = 'go' | 'prop' | 'card' | 'jail' | 'parking' | 'gotojail';
@@ -207,3 +207,37 @@ export interface OnlineRoomDoc {
 }
 
 export type LocalModeOption = '1ai' | '2ai' | '3ai' | '2p';
+
+export type ChatMessageKind = 'chat' | 'offer' | 'system';
+
+export interface ChatMessage {
+  id: string;
+  uid?: string;
+  senderId: number;
+  senderName: string;
+  senderEmoji: string;
+  senderColor: string;
+  text: string;
+  kind: ChatMessageKind;
+  time: string;
+  createdAtMs?: number;
+}
+
+export interface VoicePeer {
+  uid: string;
+  playerId: number;
+  playerName: string;
+  emoji: string;
+  muted: boolean;
+}
+
+export type VoiceSignalType = 'offer' | 'answer' | 'ice';
+
+export interface VoiceSignal {
+  id: string;
+  fromUid: string;
+  toUid: string;
+  type: VoiceSignalType;
+  payload: string;
+}
+

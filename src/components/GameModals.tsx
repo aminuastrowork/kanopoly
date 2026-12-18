@@ -8,9 +8,11 @@ import {
   calcRent,
   canBuildEvenly,
   canSellEvenly,
+  countOwnedInGroup,
   fmt,
   fmtShort,
   getMortgageValue,
+  getStructureLabel,
   getStructureRefund,
   getTokenById,
   getUnmortgageCost,
@@ -692,9 +694,13 @@ export const TileModal: React.FC<TileModalProps> = ({
         <div className="p-5 pb-safe space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h3 className="font-royal text-lg font-extrabold text-[#f2d06b]">{sp.name}</h3>
+              <h3 className="font-royal text-lg font-extrabold text-[#f2d06b]">
+                {sp.emoji ? `${sp.emoji} ` : ''}
+                {sp.name}
+              </h3>
               <p className="text-xs text-[#a5f3fc]">
-                {sp.sub || (grp ? grp.label : sp.type.toUpperCase())}
+                {grp ? grp.label : sp.type.toUpperCase()}
+                {sp.sub ? ` · ${sp.sub}` : ''}
               </p>
             </div>
             <button
@@ -725,6 +731,19 @@ export const TileModal: React.FC<TileModalProps> = ({
                   <div className="font-bold text-[#22d3ee] mt-0.5">{info ? info.level : 0}/3</div>
                 </div>
               </div>
+
+              {sp.group === 'transit' && (
+                <div className="text-[11px] leading-snug px-3 py-2 rounded-xl bg-[#07131e]/80 border border-[#00e5ff]/25 text-[#a5f3fc]">
+                  Transport Network: 1 / 2 / 3 / 4 hubs owned ={' '}
+                  <strong className="text-white font-mono-num">1× / 2× / 3.2× / 4.8×</strong> fare
+                  {owner && (
+                    <span className="text-[#f2d06b] font-semibold">
+                      {' '}
+                      · {owner.name} holds {countOwnedInGroup(owner.id, 'transit', owners)}/4
+                    </span>
+                  )}
+                </div>
+              )}
 
               <div className="text-xs text-[#e7dcc5]/85">
                 Owner:{' '}
@@ -804,7 +823,7 @@ export const TileModal: React.FC<TileModalProps> = ({
                             ? 'Own full sector to build'
                             : !buildEvenOk
                               ? 'Build evenly across sector first'
-                              : `Build Upgrade (${fmtShort(sp.buildCost)})`}
+                              : `Build ${getStructureLabel(sp, info.level + 1)} (${fmtShort(sp.buildCost)})`}
                         </button>
                       ) : (
                         <div className="text-center text-xs text-[#10b981] font-semibold">
@@ -1225,13 +1244,19 @@ export const RulesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         <div className="custom-scroll p-5 pb-safe overflow-y-auto space-y-3 text-xs text-[#e7dcc5]/90 leading-relaxed">
           <p>
             <strong className="text-[#f2d06b]">Goal:</strong> Build the highest net worth by owning
-            Kano markets, industrial estates, tech hubs (including flagship{' '}
-            <strong>Enovatelab Limited</strong>), and live investments.
+            Kano&apos;s key business sectors — Markets, Private Schools, Hospitals, Commercial
+            Banks, Supermarkets &amp; Shopping Mall, Tech Hubs (including flagship{' '}
+            <strong>Enovatelab Limited</strong>), and Transport Fleets.
           </p>
           <p>
             <strong className="text-[#f2d06b]">Movement &amp; GO:</strong> Roll the 3D dice (or press
             Space) to move. Passing <em>Sabon Zongo (GO)</em> pays <strong>₦200,000</strong> plus
             live investment dividends.
+          </p>
+          <p>
+            <strong className="text-[#f2d06b]">Transport Network:</strong> Own Taxis, Haulage
+            Trucks, Express Buses, and <em>Max Air Kano</em> to scale fare rent automatically across
+            the board (<strong>1× / 2× / 3.2× / 4.8×</strong> for 1 to 4 hubs).
           </p>
           <p>
             <strong className="text-[#f2d06b]">Doubles &amp; Tribunal:</strong> Rolling doubles
@@ -1240,9 +1265,9 @@ export const RulesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
           </p>
           <p>
             <strong className="text-[#f2d06b]">Monopolies, Even Building &amp; Mortgages:</strong>{' '}
-            Owning a complete sector doubles base rent and unlocks even-built Shagos &amp; Plazas.
-            Sell structures at 50% or mortgage unimproved hubs for 50% cash (redeem at 55%) to avoid
-            bankruptcy.
+            Owning a complete sector doubles base rent and unlocks sector-themed upgrades (Campuses,
+            Medical Centres, Bank HQs, Mall Towers, and Plazas). Sell upgrades at 50% or mortgage
+            unimproved hubs for 50% cash (redeem at 55%) to avoid bankruptcy.
           </p>
           <p>
             <strong className="text-[#f2d06b]">Negotiation &amp; Auctions:</strong> Pass on any

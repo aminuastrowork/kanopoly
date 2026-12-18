@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -25,12 +26,17 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
+  ChatMessage,
+  ChatMessageKind,
   HallOfFameEntry,
   LogEntry,
   OnlineRoomDoc,
   Player,
   PropertyOwnership,
   TokenId,
+  VoicePeer,
+  VoiceSignal,
+  VoiceSignalType,
 } from './types';
 
 const app = initializeApp(firebaseConfig);
@@ -446,3 +452,267 @@ export async function fetchCloudHallOfFame(): Promise<HallOfFameEntry[]> {
     }
   }
 }
+
+/* ==================== ROOM NEGOTIATION CHAT ==================== */
+
+const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{3,8}$/;
+
+export async function sendRoomMessage(
+  code: string,
+  user: User,
+  msg: {
+    senderId: number;
+    senderName: string;
+    senderEmoji: string;
+    senderColor: string;
+    text: string;
+    kind: ChatMessageKind;
+  }
+): Promise<void> {
+  const normalizedCode = code.trim().toUpperCase();
+  if (!ROOM_CODE_PATTERN.test(normalizedCode)) return;
+  const cleanText = msg.text.trim().slice(0, 240);
+  if (!cleanText) return;
+
+  const safeId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const path = `rooms/${normalizedCode}/messages/${safeId}`;
+  const safeColor = HEX_COLOR_PATTERN.test(msg.senderColor) ? msg.senderColor : '#d4af37';
+
+  const payload = {
+    uid: user.uid,
+    senderId: Math.max(0, Math.min(3, Math.trunc(msg.senderId))),
+    senderName: (msg.senderName.trim() || 'Trader').slice(0, 24),
+    senderEmoji: (msg.senderEmoji.trim() || '🏛️').slice(0, 8),
+    senderColor: safeColor,
+    text: cleanText,
+    kind: msg.kind,
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'rooms', normalizedCode, 'messages', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeToRoomMessages(
+  code: string,
+  onMessages: (messages: ChatMessage[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const normalizedCode = code.trim().toUpperCase();
+  const path = `rooms/${normalizedCode}/messages`;
+  const q = query(
+    collection(db, 'rooms', normalizedCode, 'messages'),
+    orderBy('createdAt', 'desc'),
+    limit(50)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: ChatMessage[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          const createdDate =
+            data.createdAt && typeof data.createdAt.toDate === 'function'
+              ? (data.createdAt.toDate() as Date)
+              : new Date();
+          return {
+            id: d.id,
+            uid: String(data.uid || ''),
+            senderId: Number(data.senderId || 0),
+            senderName: String(data.senderName || 'Trader'),
+            senderEmoji: String(data.senderEmoji || '🏛️'),
+            senderColor: String(data.senderColor || '#d4af37'),
+            text: String(data.text || ''),
+            kind: (data.kind === 'offer' || data.kind === 'system' ? data.kind : 'chat') as ChatMessageKind,
+            time: createdDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            createdAtMs: createdDate.getTime(),
+          };
+        })
+        .reverse();
+      onMessages(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+/* ==================== ROOM WEBRTC VOICE PRESENCE & SIGNALING ==================== */
+
+export async function joinVoicePeer(
+  code: string,
+  user: User,
+  peer: {
+    playerId: number;
+    playerName: string;
+    emoji: string;
+    muted: boolean;
+  }
+): Promise<void> {
+  const normalizedCode = code.trim().toUpperCase();
+  if (!ROOM_CODE_PATTERN.test(normalizedCode)) return;
+  const path = `rooms/${normalizedCode}/voicePeers/${user.uid}`;
+  const payload = {
+    uid: user.uid,
+    playerId: Math.max(0, Math.min(3, Math.trunc(peer.playerId))),
+    playerName: (peer.playerName.trim() || 'Trader').slice(0, 24),
+    emoji: (peer.emoji.trim() || '🏛️').slice(0, 8),
+    muted: Boolean(peer.muted),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'rooms', normalizedCode, 'voicePeers', user.uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateVoicePeerMuted(
+  code: string,
+  user: User,
+  muted: boolean
+): Promise<void> {
+  const normalizedCode = code.trim().toUpperCase();
+  if (!ROOM_CODE_PATTERN.test(normalizedCode)) return;
+  const path = `rooms/${normalizedCode}/voicePeers/${user.uid}`;
+  try {
+    await updateDoc(doc(db, 'rooms', normalizedCode, 'voicePeers', user.uid), {
+      muted: Boolean(muted),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function leaveVoicePeer(code: string, uid: string): Promise<void> {
+  const normalizedCode = code.trim().toUpperCase();
+  if (!ROOM_CODE_PATTERN.test(normalizedCode) || !uid) return;
+  const path = `rooms/${normalizedCode}/voicePeers/${uid}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', normalizedCode, 'voicePeers', uid));
+  } catch {
+    // Best-effort cleanup when leaving voice or unmounting
+  }
+}
+
+export function subscribeToVoicePeers(
+  code: string,
+  onPeers: (peers: VoicePeer[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const normalizedCode = code.trim().toUpperCase();
+  const path = `rooms/${normalizedCode}/voicePeers`;
+  const q = query(collection(db, 'rooms', normalizedCode, 'voicePeers'), limit(8));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const peers: VoicePeer[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          uid: String(data.uid || d.id),
+          playerId: Number(data.playerId || 0),
+          playerName: String(data.playerName || 'Trader'),
+          emoji: String(data.emoji || '🏛️'),
+          muted: Boolean(data.muted),
+        };
+      });
+      onPeers(peers);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function sendVoiceSignal(
+  code: string,
+  user: User,
+  toUid: string,
+  type: VoiceSignalType,
+  payloadStr: string
+): Promise<void> {
+  const normalizedCode = code.trim().toUpperCase();
+  if (!ROOM_CODE_PATTERN.test(normalizedCode) || !toUid || toUid === user.uid) return;
+  const trimmed = payloadStr.slice(0, 8192);
+  if (!trimmed) return;
+
+  const safeId = `sig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const path = `rooms/${normalizedCode}/voiceSignals/${safeId}`;
+  try {
+    await setDoc(doc(db, 'rooms', normalizedCode, 'voiceSignals', safeId), {
+      fromUid: user.uid,
+      toUid,
+      type,
+      payload: trimmed,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeToIncomingVoiceSignals(
+  code: string,
+  myUid: string,
+  onSignal: (signal: VoiceSignal) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const normalizedCode = code.trim().toUpperCase();
+  const path = `rooms/${normalizedCode}/voiceSignals`;
+  const q = query(
+    collection(db, 'rooms', normalizedCode, 'voiceSignals'),
+    where('toUid', '==', myUid),
+    limit(40)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      snap.docChanges().forEach((change) => {
+        if (change.type !== 'added') return;
+        const data = change.doc.data();
+        const type = data.type;
+        if (type !== 'offer' && type !== 'answer' && type !== 'ice') return;
+        onSignal({
+          id: change.doc.id,
+          fromUid: String(data.fromUid || ''),
+          toUid: String(data.toUid || ''),
+          type,
+          payload: String(data.payload || ''),
+        });
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function deleteVoiceSignal(code: string, signalId: string): Promise<void> {
+  const normalizedCode = code.trim().toUpperCase();
+  if (!ROOM_CODE_PATTERN.test(normalizedCode) || !signalId) return;
+  try {
+    await deleteDoc(doc(db, 'rooms', normalizedCode, 'voiceSignals', signalId));
+  } catch {
+    // Ignore if already deleted
+  }
+}
+

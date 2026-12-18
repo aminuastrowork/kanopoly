@@ -105,6 +105,147 @@
         "updatedAt"
       ]
     },
+    "RoomMessage": {
+      "title": "Room Negotiation Chat Message",
+      "description": "A real-time chat or trade-negotiation message exchanged by members inside a Kanopoly 3D room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the sender."
+        },
+        "senderId": {
+          "type": "number",
+          "description": "Player seat index (0-3)."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "In-game display name of the sender."
+        },
+        "senderEmoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8,
+          "description": "Avatar emoji of the sender."
+        },
+        "senderColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{3,8}$",
+          "description": "Hex color for sender badge."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Message body text."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["chat", "offer", "system"],
+          "description": "Message category for visual styling."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was created."
+        }
+      },
+      "required": [
+        "uid",
+        "senderId",
+        "senderName",
+        "senderEmoji",
+        "senderColor",
+        "text",
+        "kind",
+        "createdAt"
+      ]
+    },
+    "VoicePeer": {
+      "title": "Voice Channel Participant",
+      "description": "Presence and mute state for a room member currently connected to live WebRTC voice chat.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the voice participant."
+        },
+        "playerId": {
+          "type": "number",
+          "description": "Player seat index (0-3)."
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "In-game trader display name."
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8,
+          "description": "Player avatar emoji."
+        },
+        "muted": {
+          "type": "boolean",
+          "description": "Whether the participant has muted their microphone."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest presence update."
+        }
+      },
+      "required": ["uid", "playerId", "playerName", "emoji", "muted", "updatedAt"]
+    },
+    "VoiceSignal": {
+      "title": "WebRTC Voice Signal Packet",
+      "description": "Ephemeral peer-to-peer WebRTC SDP offer/answer or ICE candidate exchanged between two room members.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the sending peer."
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the receiving peer."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["offer", "answer", "ice"],
+          "description": "WebRTC signaling packet type."
+        },
+        "payload": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "description": "Serialized SDP or ICE candidate string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the signal packet was emitted."
+        }
+      },
+      "required": ["fromUid", "toUid", "type", "payload", "createdAt"]
+    },
     "LeaderboardEntry": {
       "title": "Hall of Fame Entry",
       "description": "A public non-PII victory record posted to the Kanopoly 3D Hall of Fame.",
@@ -172,6 +313,18 @@
     "/rooms/{roomCode}": {
       "schema": { "$ref": "#/entities/Room" },
       "description": "Live multiplayer Kanopoly 3D rooms keyed by 4-character room code."
+    },
+    "/rooms/{roomCode}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Real-time text chat and negotiation messages inside a multiplayer room."
+    },
+    "/rooms/{roomCode}/voicePeers/{peerUid}": {
+      "schema": { "$ref": "#/entities/VoicePeer" },
+      "description": "Active WebRTC voice chat participants inside a multiplayer room."
+    },
+    "/rooms/{roomCode}/voiceSignals/{signalId}": {
+      "schema": { "$ref": "#/entities/VoiceSignal" },
+      "description": "Ephemeral peer-to-peer WebRTC signaling packets for voice chat inside a room."
     },
     "/leaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },

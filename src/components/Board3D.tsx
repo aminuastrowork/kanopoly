@@ -385,7 +385,12 @@ export const Board3D: React.FC<Board3DProps> = ({
                             MORT
                           </span>
                         )}
-                        <div className="flex-1 flex flex-col justify-center px-0.5 w-full">
+                        <div className="flex-1 flex flex-col justify-center items-center px-0.5 w-full">
+                          {sp.emoji && (
+                            <span className="text-[10px] sm:text-xs leading-none mb-0.5">
+                              {sp.emoji}
+                            </span>
+                          )}
                           <div className="tile-name">{sp.name}</div>
                           {sp.sub && (
                             <div className="hidden sm:block text-[7.5px] text-center opacity-70 leading-tight">
