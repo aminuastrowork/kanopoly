@@ -1,0 +1,1988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Kanopoly 3D: Kano Market & Culture</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --indigo-deep: #0f2537;
+      --indigo-mid: #1e3a5f;
+      --indigo-dark: #07131e;
+      --terracotta: #c2593f;
+      --terracotta-dark: #8c3723;
+      --gold: #d4af37;
+      --gold-bright: #f2d06b;
+      --cyan: #00e5ff;
+      --cyan-dark: #0e7490;
+      --parchment: #f5ebd6;
+      --parchment-dark: #e6d5b5;
+      --ink: #1b2838;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(30, 58, 95, 0.92) 0%, rgba(15, 37, 55, 0.98) 48%, #07131e 100%);
+      color: #f8f2e4;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    .font-royal { font-family: 'Cinzel', Georgia, serif; }
+
+    /* ================= CUSTOM SCROLLBAR ================= */
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: rgba(7, 19, 30, 0.5); border-radius: 99px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, 0.45); border-radius: 99px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: rgba(212, 175, 55, 0.75); }
+
+    /* ================= GLASS PANELS & BUTTONS ================= */
+    .panel-glass {
+      background: linear-gradient(155deg, rgba(24, 49, 78, 0.86), rgba(11, 28, 43, 0.92));
+      border: 1px solid rgba(212, 175, 55, 0.35);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(10px);
+    }
+
+    .btn-gold {
+      background: linear-gradient(180deg, #f2d06b 0%, #d4af37 55%, #b18b1f 100%);
+      color: #161005;
+      font-weight: 800;
+      border: 1px solid #fae49f;
+      box-shadow: 0 4px 14px rgba(212, 175, 55, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+      transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+    }
+    .btn-gold:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 7px 20px rgba(212, 175, 55, 0.48); }
+    .btn-gold:active:not(:disabled) { transform: translateY(1px); }
+    .btn-gold:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.4); }
+
+    .btn-terracotta {
+      background: linear-gradient(180deg, #dc6d52 0%, #c2593f 60%, #983c26 100%);
+      color: #fff7f0;
+      font-weight: 800;
+      border: 1px solid #f29a84;
+      box-shadow: 0 4px 14px rgba(194, 89, 63, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .btn-terracotta:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+    .btn-terracotta:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-cyan {
+      background: linear-gradient(180deg, #22d3ee 0%, #0891b2 65%, #0e7490 100%);
+      color: #031922;
+      font-weight: 800;
+      border: 1px solid #a5f3fc;
+      box-shadow: 0 4px 16px rgba(0, 229, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .btn-cyan:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+
+    /* ================= 3D BOARD STAGE & PLINTH ================= */
+    .board-stage {
+      perspective: 1200px;
+      perspective-origin: 50% 42%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px 6px 34px 6px;
+      user-select: none;
+      touch-action: none;
+    }
+
+    .board-wrapper {
+      position: relative;
+      width: 100%;
+      max-width: 720px;
+      aspect-ratio: 1 / 1;
+      transform-style: preserve-3d;
+      transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      cursor: grab;
+    }
+    .board-wrapper.dragging { cursor: grabbing; transition: none; }
+
+    .board-plinth {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      padding: 10px;
+      border-radius: 18px;
+      background:
+        radial-gradient(circle at 50% 30%, #24476e 0%, #10263a 60%, #07131e 100%);
+      border: 2px solid rgba(212, 175, 55, 0.72);
+      transform-style: preserve-3d;
+      box-shadow:
+        0 2px 0 #16304c,
+        0 4px 0 #11263d,
+        0 6px 0 #0d1d2f,
+        0 9px 0 #091522,
+        0 12px 0 #060f19,
+        0 16px 0 #8a6d19,
+        0 34px 65px rgba(0, 0, 0, 0.78),
+        0 0 40px rgba(0, 229, 255, 0.08);
+    }
+
+    .board-grid {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      grid-template-rows: repeat(7, 1fr);
+      gap: 4px;
+      transform-style: preserve-3d;
+    }
+
+    /* ================= TILES ================= */
+    .tile {
+      position: relative;
+      background: linear-gradient(155deg, var(--parchment) 0%, var(--parchment-dark) 100%);
+      color: var(--ink);
+      border-radius: 8px;
+      border: 1px solid rgba(114, 83, 28, 0.45);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 3px 6px rgba(0, 0, 0, 0.35);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: visible;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+      transform-style: preserve-3d;
+      padding: 2px 3px 3px 3px;
+    }
+
+    .tile:hover {
+      transform: translateZ(10px) scale(1.03);
+      border-color: var(--gold);
+      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.48), 0 0 0 2px rgba(212, 175, 55, 0.65);
+      z-index: 20;
+    }
+
+    .tile-corner {
+      background: linear-gradient(145deg, #1b3656 0%, #0d2031 100%);
+      color: #f8e4a0;
+      border: 1.5px solid rgba(212, 175, 55, 0.8);
+      text-align: center;
+      justify-content: center;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .tile-tech {
+      background: linear-gradient(155deg, #0d2638 0%, #0a1b2a 100%);
+      color: #e0f7ff;
+      border: 1.5px solid rgba(0, 229, 255, 0.68);
+      box-shadow: inset 0 0 12px rgba(0, 229, 255, 0.16), 0 3px 8px rgba(0, 0, 0, 0.45);
+    }
+    .tile-tech:hover {
+      border-color: #67e8f9;
+      box-shadow: 0 8px 20px rgba(0, 229, 255, 0.35), 0 0 0 2px rgba(0, 229, 255, 0.7);
+    }
+
+    .tile-enovate {
+      background: linear-gradient(145deg, #0f2544 0%, #06182c 55%, #073344 100%);
+      color: #f0fdff;
+      border: 1.5px solid #00e5ff;
+      box-shadow: inset 0 0 16px rgba(0, 229, 255, 0.28), 0 0 14px rgba(0, 229, 255, 0.25);
+    }
+
+    .tile-card {
+      background: linear-gradient(145deg, #f3e4c3 0%, #dfcaa0 100%);
+      border: 1px dashed rgba(194, 89, 63, 0.75);
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+
+    .tile-bar {
+      width: 100%;
+      height: 11px;
+      border-radius: 5px 5px 2px 2px;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.22);
+      flex-shrink: 0;
+    }
+
+    .tile-name {
+      font-size: clamp(6.8px, 1.05vw, 9.5px);
+      font-weight: 800;
+      line-height: 1.08;
+      text-align: center;
+      letter-spacing: -0.01em;
+      padding: 0 1px;
+    }
+
+    .tile-price {
+      font-size: clamp(6.5px, 0.95vw, 8.8px);
+      font-weight: 700;
+      text-align: center;
+      opacity: 0.85;
+    }
+
+    .owner-dot {
+      position: absolute;
+      bottom: 2px;
+      right: 2px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 1.5px solid #fff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+    }
+
+    .bashi-badge {
+      position: absolute;
+      top: 13px;
+      left: 2px;
+      font-size: 6.5px;
+      font-weight: 900;
+      background: #991b1b;
+      color: #fde68a;
+      padding: 0 3px;
+      border-radius: 3px;
+      letter-spacing: 0.02em;
+      z-index: 4;
+    }
+
+    /* ================= MINIATURE 3D ARCHITECTURAL STRUCTURES ================= */
+    .structures-wrap {
+      position: absolute;
+      top: -10px;
+      left: 50%;
+      transform: translateX(-50%) translateZ(14px);
+      display: flex;
+      gap: 2px;
+      align-items: flex-end;
+      pointer-events: none;
+      z-index: 12;
+      filter: drop-shadow(0 5px 4px rgba(0, 0, 0, 0.55));
+    }
+
+    /* Terracotta Pitched-Roof Shago (Stall) */
+    .mini-shago {
+      position: relative;
+      width: 11px;
+      height: 10px;
+      background: linear-gradient(135deg, #d96b4e 0%, #a53f28 100%);
+      border: 1px solid #f7c7b5;
+      border-radius: 1px;
+    }
+    .mini-shago::before {
+      content: '';
+      position: absolute;
+      top: -5px;
+      left: -2px;
+      width: 13px;
+      height: 6px;
+      background: linear-gradient(180deg, #f2d06b 0%, #b45309 100%);
+      clip-path: polygon(50% 0%, 100% 100%, 0% 100%);
+    }
+
+    /* Tall Gold-Trimmed Plaza (Commercial Tower) */
+    .mini-plaza {
+      position: relative;
+      width: 14px;
+      height: 22px;
+      background: linear-gradient(160deg, #10b981 0%, #047857 65%, #064e3b 100%);
+      border: 1px solid #f2d06b;
+      border-radius: 2px 2px 1px 1px;
+      box-shadow: inset 2px 0 0 rgba(255, 255, 255, 0.2);
+    }
+    .mini-plaza::after {
+      content: '';
+      position: absolute;
+      inset: 3px 2px 4px 2px;
+      background-image: linear-gradient(rgba(254, 240, 138, 0.75) 2px, transparent 2px);
+      background-size: 100% 5px;
+    }
+
+    /* Glowing Cyan Tech Node */
+    .mini-tech {
+      position: relative;
+      width: 12px;
+      height: 22px;
+      background: linear-gradient(180deg, #67e8f9 0%, #0891b2 55%, #0c4a6e 100%);
+      border: 1px solid #cffafe;
+      border-radius: 2px;
+      box-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+    }
+    .mini-tech::before {
+      content: '';
+      position: absolute;
+      top: -5px;
+      left: 50%;
+      width: 2px;
+      height: 5px;
+      background: #00e5ff;
+      transform: translateX(-50%);
+      box-shadow: 0 0 6px #00e5ff;
+    }
+
+    /* Flagship Enovatelab Campus Skyscraper */
+    .mini-enovate {
+      position: relative;
+      width: 18px;
+      height: 32px;
+      background: linear-gradient(165deg, #00e5ff 0%, #0284c7 35%, #1e3a5f 78%, #07131e 100%);
+      border: 1.2px solid #a5f3fc;
+      border-radius: 3px 3px 1px 1px;
+      box-shadow: 0 0 14px rgba(0, 229, 255, 0.75), inset 2px 0 0 rgba(255, 255, 255, 0.35);
+    }
+    .mini-enovate::before {
+      content: '';
+      position: absolute;
+      top: -8px;
+      left: 50%;
+      width: 2px;
+      height: 8px;
+      background: #a5f3fc;
+      transform: translateX(-50%);
+    }
+    .mini-enovate::after {
+      content: '';
+      position: absolute;
+      top: -11px;
+      left: 50%;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #00e5ff;
+      transform: translateX(-50%);
+      box-shadow: 0 0 10px #00e5ff, 0 0 18px #00e5ff;
+      animation: beaconPulse 1.4s infinite ease-in-out;
+    }
+
+    @keyframes beaconPulse {
+      0%, 100% { transform: translateX(-50%) scale(0.9); opacity: 0.75; }
+      50% { transform: translateX(-50%) scale(1.35); opacity: 1; }
+    }
+
+    /* ================= TOKENS ================= */
+    .tokens-row {
+      position: absolute;
+      inset: auto 2px 2px 2px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 15;
+    }
+
+    .token-badge {
+      width: 21px;
+      height: 21px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      border: 2px solid #fff;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.65);
+      transform: translateZ(12px);
+      transition: transform 0.2s ease;
+    }
+    .token-hop {
+      animation: tokenHop 0.28s cubic-bezier(0.28, 0.84, 0.42, 1);
+    }
+    @keyframes tokenHop {
+      0% { transform: translateZ(12px) translateY(0) scale(1); }
+      45% { transform: translateZ(26px) translateY(-10px) scale(1.22); }
+      100% { transform: translateZ(12px) translateY(0) scale(1); }
+    }
+
+    /* ================= CENTER COURTYARD & 3D DICE ================= */
+    .board-center {
+      grid-column: 2 / 7;
+      grid-row: 2 / 7;
+      border-radius: 14px;
+      background:
+        radial-gradient(circle at 50% 35%, rgba(0, 229, 255, 0.14) 0%, transparent 45%),
+        radial-gradient(circle at 50% 50%, #1c3d5e 0%, #0d2234 62%, #071420 100%);
+      border: 1.5px solid rgba(212, 175, 55, 0.55);
+      box-shadow: inset 0 0 38px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 12px;
+      position: relative;
+      transform-style: preserve-3d;
+      overflow: hidden;
+    }
+
+    .center-pattern {
+      position: absolute;
+      inset: 0;
+      opacity: 0.08;
+      background-image:
+        repeating-linear-gradient(45deg, #d4af37 0, #d4af37 1px, transparent 1px, transparent 18px),
+        repeating-linear-gradient(-45deg, #00e5ff 0, #00e5ff 1px, transparent 1px, transparent 18px);
+      pointer-events: none;
+    }
+
+    .dice-stage {
+      display: flex;
+      gap: 20px;
+      align-items: center;
+      justify-content: center;
+      perspective: 600px;
+      transform-style: preserve-3d;
+      padding: 8px 0;
+    }
+
+    .cube {
+      position: relative;
+      width: 48px;
+      height: 48px;
+      transform-style: preserve-3d;
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .face {
+      position: absolute;
+      width: 48px;
+      height: 48px;
+      background: linear-gradient(145deg, #ffffff 0%, #f1e6cc 100%);
+      border: 1.5px solid #c9a74b;
+      border-radius: 9px;
+      box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.14);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(3, 1fr);
+      padding: 6px;
+      align-items: center;
+      justify-items: center;
+    }
+
+    .face-1 { transform: rotateY(0deg) translateZ(24px); }
+    .face-2 { transform: rotateY(90deg) translateZ(24px); }
+    .face-3 { transform: rotateY(180deg) translateZ(24px); }
+    .face-4 { transform: rotateY(-90deg) translateZ(24px); }
+    .face-5 { transform: rotateX(90deg) translateZ(24px); }
+    .face-6 { transform: rotateX(-90deg) translateZ(24px); }
+
+    .pip {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #0f2537;
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35);
+    }
+    .pip.red { background: #c2593f; }
+
+    .fade-in { animation: fadeIn 0.22s ease-out; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: scale(0.96); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    /* ================= MOBILE RESPONSIVE POLISH ================= */
+    @media (max-width: 640px) {
+      .tile { border-radius: 6px; padding: 1px 2px 2px 2px; }
+      .tile-bar { height: 7px; }
+      .token-badge { width: 16px; height: 16px; font-size: 9px; border-width: 1.5px; }
+      .mini-shago { width: 8px; height: 8px; }
+      .mini-plaza { width: 10px; height: 15px; }
+      .mini-tech { width: 9px; height: 16px; }
+      .mini-enovate { width: 13px; height: 22px; }
+      .dice-stage { gap: 12px; }
+      .cube, .face { width: 38px; height: 38px; }
+      .face-1 { transform: rotateY(0deg) translateZ(19px); }
+      .face-2 { transform: rotateY(90deg) translateZ(19px); }
+      .face-3 { transform: rotateY(180deg) translateZ(19px); }
+      .face-4 { transform: rotateY(-90deg) translateZ(19px); }
+      .face-5 { transform: rotateX(90deg) translateZ(19px); }
+      .face-6 { transform: rotateX(-90deg) translateZ(19px); }
+      .pip { width: 6px; height: 6px; }
+      .board-stage { padding: 6px 2px 18px 2px; }
+      .board-plinth { padding: 6px; border-radius: 13px; }
+      .board-grid { gap: 2.5px; }
+      .panel-glass { padding: 0.75rem; }
+      .board-center { padding: 8px 6px; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ================= TOP HEADER BAR ================= -->
+  <header class="sticky top-0 z-30 bg-[#081521]/92 backdrop-blur-md border-b border-[#d4af37]/30 px-3 sm:px-5 py-2.5">
+    <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#d4af37] to-[#8c6712] border border-[#fae49f] flex items-center justify-center text-lg shadow-lg">
+          🏛️
+        </div>
+        <div>
+          <h1 class="font-royal text-base sm:text-lg font-extrabold tracking-wide text-[#f2d06b] leading-none">
+            KANOPOLY <span class="text-[#00e5ff] text-xs font-sans font-extrabold px-1.5 py-0.5 rounded bg-[#00e5ff]/15 border border-[#00e5ff]/40 ml-0.5">3D</span>
+          </h1>
+          <p class="text-[10px] sm:text-[11px] text-[#e7dcc5]/75 mt-0.5">Kano Market, Tech &amp; Culture</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <span id="roomBadge" class="hidden px-2 py-1 rounded-lg text-[11px] font-extrabold bg-[#06b6d4]/20 border border-[#06b6d4]/60 text-[#a5f3fc]"></span>
+        <button id="btnUndo" onclick="undoLastMove()" disabled title="Go back / Undo last move" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#1e3a5f] border border-[#d4af37]/40 text-[#f2d06b] hover:border-[#d4af37] disabled:opacity-35 transition">
+          ↩ Back
+        </button>
+        <button onclick="openLeaderboardModal()" title="View Leaderboard" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#1e3a5f] border border-[#d4af37]/40 text-[#f2d06b] hover:border-[#d4af37] transition">
+          🏆 Rank
+        </button>
+        <button onclick="openRulesModal()" title="How to Play" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#1e3a5f] border border-[#d4af37]/40 text-[#e7dcc5] hover:border-[#d4af37] transition">
+          ❓
+        </button>
+        <button onclick="togglePause()" id="btnPause" title="Pause Game" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#1e3a5f] border border-[#d4af37]/40 text-[#e7dcc5] hover:border-[#d4af37] transition">
+          ⏸
+        </button>
+        <button id="btnViewToggle" onclick="toggle3DView()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#1e3a5f] border border-[#06b6d4]/60 text-[#a5f3fc] hover:bg-[#0e7490]/40 transition">
+          🧊 3D View
+        </button>
+        <button onclick="resetCameraAngle()" title="Reset 3D Camera Angle" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#1e3a5f] border border-[#d4af37]/40 text-[#f2d06b] hover:border-[#d4af37] transition">
+          ⌖ Reset
+        </button>
+        <button onclick="openInvestModal()" class="btn-cyan px-2.5 py-1.5 rounded-lg text-xs">
+          📈 Invest
+        </button>
+        <button id="btnMute" onclick="toggleMute()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#1e3a5f] border border-[#d4af37]/40 hover:border-[#d4af37] text-[#f8f2e4] transition">
+          🔊
+        </button>
+        <button onclick="openSetupModal()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#1e3a5f] border border-[#d4af37]/40 hover:border-[#d4af37] text-[#f2d06b] transition">
+          ↻ Lobby
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= MAIN LAYOUT ================= -->
+  <main class="flex-1 w-full max-w-[1440px] mx-auto px-2 sm:px-4 py-3 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+    <!-- LEFT / CENTER: 3D BOARD STAGE -->
+    <section class="lg:col-span-8 flex flex-col items-center">
+      <div class="w-full max-w-[720px] flex items-center justify-between text-[11px] text-[#e7dcc5]/70 px-1 mb-1">
+        <span id="cameraHint">🖱️ Drag board to orbit 3D · Tap any tile to inspect</span>
+        <span id="turnIndicatorBadge" class="font-bold text-[#f2d06b]"></span>
+      </div>
+
+      <div class="board-stage w-full">
+        <div id="boardWrapper" class="board-wrapper">
+          <div class="board-plinth">
+            <div id="boardGrid" class="board-grid">
+              <!-- Center Courtyard -->
+              <div class="board-center">
+                <div class="center-pattern"></div>
+
+                <div class="relative z-10 text-center">
+                  <div class="font-royal text-sm sm:text-xl font-extrabold tracking-widest text-[#f2d06b] drop-shadow">
+                    KANOPOLY 3D
+                  </div>
+                  <div class="text-[9px] sm:text-[11px] text-[#a5f3fc] tracking-wider uppercase font-semibold">
+                    Markets · Tech · Enovatelab
+                  </div>
+                </div>
+
+                <!-- Tumbling 3D Dice Cubes -->
+                <div class="dice-stage relative z-10">
+                  <div id="cube1" class="cube">
+                    <div class="face face-1"><span class="pip red col-start-2 row-start-2"></span></div>
+                    <div class="face face-2"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-3 row-start-3"></span></div>
+                    <div class="face face-3"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-2 row-start-2"></span><span class="pip col-start-3 row-start-3"></span></div>
+                    <div class="face face-4"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-3 row-start-1"></span><span class="pip col-start-1 row-start-3"></span><span class="pip col-start-3 row-start-3"></span></div>
+                    <div class="face face-5"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-3 row-start-1"></span><span class="pip col-start-2 row-start-2"></span><span class="pip col-start-1 row-start-3"></span><span class="pip col-start-3 row-start-3"></span></div>
+                    <div class="face face-6"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-3 row-start-1"></span><span class="pip col-start-1 row-start-2"></span><span class="pip col-start-3 row-start-2"></span><span class="pip col-start-1 row-start-3"></span><span class="pip col-start-3 row-start-3"></span></div>
+                  </div>
+                  <div id="cube2" class="cube">
+                    <div class="face face-1"><span class="pip red col-start-2 row-start-2"></span></div>
+                    <div class="face face-2"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-3 row-start-3"></span></div>
+                    <div class="face face-3"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-2 row-start-2"></span><span class="pip col-start-3 row-start-3"></span></div>
+                    <div class="face face-4"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-3 row-start-1"></span><span class="pip col-start-1 row-start-3"></span><span class="pip col-start-3 row-start-3"></span></div>
+                    <div class="face face-5"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-3 row-start-1"></span><span class="pip col-start-2 row-start-2"></span><span class="pip col-start-1 row-start-3"></span><span class="pip col-start-3 row-start-3"></span></div>
+                    <div class="face face-6"><span class="pip col-start-1 row-start-1"></span><span class="pip col-start-3 row-start-1"></span><span class="pip col-start-1 row-start-2"></span><span class="pip col-start-3 row-start-2"></span><span class="pip col-start-1 row-start-3"></span><span class="pip col-start-3 row-start-3"></span></div>
+                  </div>
+                </div>
+
+                <!-- Action Controls & Durbar Pot -->
+                <div class="relative z-10 w-full flex flex-col items-center gap-2">
+                  <div class="flex items-center gap-2 text-[10px] sm:text-xs font-bold px-3 py-1 rounded-full bg-[#07131e]/80 border border-[#d4af37]/40 text-[#f2d06b]">
+                    🎉 Durbar Pot: <span id="durbarPotDisplay" class="text-[#10b981]">₦0</span>
+                  </div>
+                  <div class="flex items-center gap-2 w-full justify-center flex-wrap">
+                    <button id="btnRoll" onclick="handleRollClick()" class="btn-gold px-4 sm:px-6 py-2 rounded-xl text-xs sm:text-sm uppercase tracking-wider">
+                      🎲 Roll Dice
+                    </button>
+                    <button id="btnEndTurn" onclick="endTurn()" class="hidden btn-terracotta px-4 py-2 rounded-xl text-xs sm:text-sm uppercase tracking-wider">
+                      Next Turn ▸
+                    </button>
+                    <button id="btnPayTribunal" onclick="payTribunalFine()" class="hidden px-3 py-2 rounded-xl text-[11px] font-bold bg-[#1e3a5f] border border-[#f2d06b] text-[#f2d06b]">
+                      Pay ₦100k
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <!-- Tiles injected dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: KASUWA LEDGER & ACTIVITY -->
+    <aside class="lg:col-span-4 space-y-3">
+      <!-- Active Players & Net Worth Bars -->
+      <div class="panel-glass rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-royal text-sm font-bold text-[#f2d06b] tracking-wider uppercase">Kasuwa Ledger</h2>
+          <span id="onlineStatusPill" class="text-[10px] px-2 py-0.5 rounded-full bg-[#1e3a5f] border border-[#d4af37]/30 text-[#e7dcc5]/80">Local Mode</span>
+        </div>
+        <div id="playersPanel" class="space-y-2.5"></div>
+      </div>
+
+      <!-- Quick Market Actions / Owned Hubs Summary -->
+      <div class="panel-glass rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="font-royal text-xs font-bold text-[#f2d06b] uppercase tracking-wider">Market Activity</h3>
+          <button onclick="openInvestModal()" class="text-[11px] font-bold text-[#22d3ee] hover:underline">Open Exchange ▸</button>
+        </div>
+        <div id="logFeed" class="custom-scroll max-h-56 overflow-y-auto space-y-1.5 text-xs pr-1"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ================= SETUP / LOBBY MODAL ================= -->
+  <div id="setupModal" class="fixed inset-0 z-50 bg-[#050d15]/92 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="fade-in w-full max-w-lg rounded-2xl bg-gradient-to-b from-[#16314f] to-[#0a1c2c] border-2 border-[#d4af37] shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 bg-[#0d2234] border-b border-[#d4af37]/35 text-center">
+        <div class="font-royal text-2xl font-extrabold text-[#f2d06b] tracking-wider">KANOPOLY 3D</div>
+        <p class="text-xs text-[#a5f3fc] mt-0.5">Kano Market, Culture &amp; Tech Innovation</p>
+      </div>
+
+      <div class="p-5 space-y-4">
+        <!-- Mode Switcher -->
+        <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#07131e] border border-[#d4af37]/30">
+          <button id="tabLocal" onclick="switchLobbyTab('local')" class="py-2 rounded-lg text-xs font-extrabold bg-[#d4af37] text-[#161005] transition">
+            🎮 Solo / Local
+          </button>
+          <button id="tabOnline" onclick="switchLobbyTab('online')" class="py-2 rounded-lg text-xs font-extrabold text-[#e7dcc5] hover:text-white transition">
+            🌐 Online Multiplayer
+          </button>
+        </div>
+
+        <!-- Local Setup Panel -->
+        <div id="panelLocal" class="space-y-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-[#f2d06b] mb-1">Your Name</label>
+            <input id="localPlayerName" type="text" value="Sarkin Trade" maxlength="16" class="w-full px-3 py-2 rounded-xl bg-[#07131e] border border-[#d4af37]/40 text-sm text-white focus:outline-none focus:border-[#00e5ff]" />
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-[#f2d06b] mb-1">Choose Token</label>
+            <div id="tokenPicker" class="grid grid-cols-6 gap-1.5"></div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-[#f2d06b] mb-1">Match Mode</label>
+            <select id="localModeSelect" class="w-full px-3 py-2 rounded-xl bg-[#07131e] border border-[#d4af37]/40 text-sm text-white focus:outline-none focus:border-[#00e5ff]">
+              <option value="1ai">1 vs 1 (AI Trader)</option>
+              <option value="2ai" selected>1 vs 2 (AI Traders)</option>
+              <option value="3ai">1 vs 3 (AI Traders)</option>
+              <option value="2p">2 Players (Local Hotseat)</option>
+            </select>
+          </div>
+
+          <button onclick="startLocalGame()" class="btn-gold w-full py-3 rounded-xl text-sm uppercase tracking-wider mt-2">
+            🚀 Launch Kanopoly 3D
+          </button>
+        </div>
+
+        <!-- Online Multiplayer Panel -->
+        <div id="panelOnline" class="hidden space-y-3">
+          <div id="firebaseNotice" class="p-2.5 rounded-xl bg-[#0e7490]/25 border border-[#00e5ff]/40 text-[11px] text-[#cffafe]">
+            Create a private 4-character Room Code or join a friend's room to sync turns, 3D dice, purchases, and investments in real time.
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-[#f2d06b] mb-1">Your Name</label>
+            <input id="onlinePlayerName" type="text" value="Kano Trader" maxlength="16" class="w-full px-3 py-2 rounded-xl bg-[#07131e] border border-[#00e5ff]/40 text-sm text-white focus:outline-none focus:border-[#00e5ff]" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="createOnlineRoom()" class="btn-cyan py-2.5 rounded-xl text-xs uppercase tracking-wider">
+              ＋ Create Room
+            </button>
+            <div class="flex gap-1.5">
+              <input id="joinCodeInput" type="text" placeholder="CODE" maxlength="4" class="w-full px-2.5 py-2 rounded-xl bg-[#07131e] border border-[#d4af37]/50 text-xs font-extrabold text-center uppercase text-[#f2d06b] focus:outline-none" />
+              <button onclick="joinOnlineRoom()" class="btn-gold px-3 py-2 rounded-xl text-xs uppercase">Join</button>
+            </div>
+          </div>
+
+          <div id="onlineLobbyArea" class="hidden p-3 rounded-xl bg-[#07131e] border border-[#d4af37]/40 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] text-[#e7dcc5]/70">Room Code:</span>
+              <div class="flex items-center gap-2">
+                <span id="lobbyRoomCode" class="font-mono text-base font-extrabold text-[#00e5ff] tracking-widest">----</span>
+                <button onclick="copyRoomCode()" class="px-2 py-0.5 rounded bg-[#1e3a5f] text-[10px] font-bold text-[#f2d06b] border border-[#d4af37]/40">Copy</button>
+              </div>
+            </div>
+            <div id="lobbyPlayersList" class="space-y-1 text-xs"></div>
+            <button id="btnStartOnlineHost" onclick="startOnlineGame()" class="hidden btn-gold w-full py-2 rounded-xl text-xs uppercase tracking-wider mt-1">
+              Start Match for Room
+            </button>
+          </div>
+          <p id="onlineErrorMsg" class="text-[11px] text-[#fca5a5] text-center min-h-[16px]"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= TILE INSPECT / ACTION MODAL ================= -->
+  <div id="tileModal" class="hidden fixed inset-0 z-40 bg-[#050d15]/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div id="tileModalCard" class="fade-in w-full max-w-sm rounded-2xl bg-[#0d2234] border-2 border-[#d4af37] shadow-2xl overflow-hidden"></div>
+  </div>
+
+  <!-- ================= CARD EVENT MODAL ================= -->
+  <div id="cardModal" class="hidden fixed inset-0 z-50 bg-[#050d15]/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="fade-in w-full max-w-sm rounded-2xl bg-gradient-to-b from-[#1e3a5f] to-[#0b1f31] border-2 border-[#d4af37] p-6 text-center shadow-2xl space-y-3">
+      <div id="cardBadge" class="inline-block px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-[#d4af37] text-[#161005]">Sarkin Kasuwa</div>
+      <div id="cardEmoji" class="text-4xl">📜</div>
+      <h3 id="cardTitle" class="font-royal text-lg font-extrabold text-[#f2d06b]"></h3>
+      <p id="cardBody" class="text-xs text-[#e7dcc5] leading-relaxed"></p>
+      <button onclick="closeCardModal()" class="btn-gold w-full py-2.5 rounded-xl text-xs uppercase tracking-wider">Understood</button>
+    </div>
+  </div>
+
+  <!-- ================= INVEST EXCHANGE MODAL ================= -->
+  <div id="investModal" class="hidden fixed inset-0 z-40 bg-[#050d15]/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="fade-in w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl bg-[#0d2234] border-2 border-[#00e5ff] shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-[#0a2334] border-b border-[#00e5ff]/35 flex items-center justify-between">
+        <div>
+          <h3 class="font-royal text-base font-bold text-[#a5f3fc]">📈 Kano Invest Exchange</h3>
+          <p class="text-[11px] text-[#e7dcc5]/75">Dividends pay out each time you pass Sabon Zongo (GO)</p>
+        </div>
+        <button onclick="closeInvestModal()" class="w-8 h-8 rounded-full bg-[#07131e] text-[#a5f3fc] font-bold hover:bg-[#c2593f] hover:text-white transition">✕</button>
+      </div>
+      <div id="investBody" class="custom-scroll p-4 overflow-y-auto space-y-3"></div>
+    </div>
+  </div>
+
+  <!-- ================= LEADERBOARD MODAL ================= -->
+  <div id="leaderboardModal" class="hidden fixed inset-0 z-50 bg-[#050d15]/84 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="fade-in w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl bg-[#0d2234] text-[#faf3e3] border-2 border-[#d4af37] shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-[#1e3a5f] border-b border-[#d4af37]/40 flex items-center justify-between">
+        <div>
+          <h3 class="font-royal text-base font-bold text-[#f2d06b]">🏆 Kasuwa Leaderboard</h3>
+          <p class="text-[11px] text-[#e7dcc5]/75">Live standings &amp; hall of fame</p>
+        </div>
+        <button onclick="closeLeaderboardModal()" class="w-8 h-8 rounded-full bg-[#07131e] text-[#f2d06b] font-bold hover:bg-[#c2593f] hover:text-white transition">✕</button>
+      </div>
+      <div id="leaderboardBody" class="custom-scroll p-4 overflow-y-auto space-y-3"></div>
+    </div>
+  </div>
+
+  <!-- ================= RULES MODAL ================= -->
+  <div id="rulesModal" class="hidden fixed inset-0 z-50 bg-[#050d15]/84 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="fade-in w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl bg-[#0d2234] text-[#faf3e3] border-2 border-[#d4af37] shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-[#1e3a5f] border-b border-[#d4af37]/40 flex items-center justify-between">
+        <h3 class="font-royal text-base font-bold text-[#f2d06b]">📖 How to Play Kanopoly 3D</h3>
+        <button onclick="closeRulesModal()" class="w-8 h-8 rounded-full bg-[#07131e] text-[#f2d06b] font-bold hover:bg-[#c2593f] hover:text-white transition">✕</button>
+      </div>
+      <div class="custom-scroll p-4 overflow-y-auto space-y-2.5 text-xs text-[#e7dcc5]/90 leading-relaxed">
+        <p><strong class="text-[#f2d06b]">🎯 Goal:</strong> Build the highest net worth by owning Kano markets, industrial estates, tech hubs (including flagship <strong>Enovatelab Limited</strong>), and live investments.</p>
+        <p><strong class="text-[#f2d06b]">🎲 Movement &amp; GO:</strong> Roll the 3D dice to move. Passing <em>Sabon Zongo (GO)</em> pays <strong>₦200,000</strong> plus live investment dividends.</p>
+        <p><strong class="text-[#f2d06b]">💳 Bashi Credit:</strong> Buy properties at 50% down. Rent is frozen until your Bashi debt is settled.</p>
+        <p><strong class="text-[#f2d06b]">🏗️ Structures:</strong> Own a full color set to build terracotta <em>Shagos</em>, gold-trimmed <em>Plazas</em>, glowing <em>Tech Nodes</em>, and the <em>Enovatelab Campus</em> skyscraper.</p>
+        <p><strong class="text-[#f2d06b]">📈 Invest:</strong> Stake Naira in <em>Enovatelab Venture Pool</em>, <em>Dawanau Grain Futures</em>, <em>Kano Startup Seed Pool</em>, or <em>KEDCO Solar Bonds</em>.</p>
+        <p><strong class="text-[#f2d06b]">↩ Back / Undo:</strong> In Solo/Local mode, click <strong>↩ Back</strong> anytime to rewind up to 12 full turn snapshots.</p>
+        <p><strong class="text-[#f2d06b]">🧊 3D Controls:</strong> Drag on the board to orbit and tilt in 3D space, or click <strong>3D View / Reset</strong>.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= PAUSE MODAL ================= -->
+  <div id="pauseModal" class="hidden fixed inset-0 z-50 bg-[#050d15]/88 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="fade-in w-full max-w-xs rounded-2xl bg-[#10263a] border-2 border-[#d4af37] p-6 text-center space-y-3 shadow-2xl">
+      <div class="text-4xl">⏸️</div>
+      <h3 class="font-royal text-xl font-extrabold text-[#f2d06b]">Game Paused</h3>
+      <button onclick="togglePause()" class="btn-gold w-full py-2.5 rounded-xl text-xs uppercase tracking-wider">▶ Resume</button>
+      <button onclick="undoLastMove(); togglePause();" class="w-full py-2.5 rounded-xl text-xs font-bold bg-[#1e3a5f] border border-[#d4af37]/40 text-[#f2d06b]">↩ Undo Last Move</button>
+      <button onclick="openSetupModal(); document.getElementById('pauseModal').classList.add('hidden');" class="btn-terracotta w-full py-2.5 rounded-xl text-xs uppercase tracking-wider">↻ Back to Lobby</button>
+    </div>
+  </div>
+
+  <!-- ================= VICTORY MODAL ================= -->
+  <div id="victoryModal" class="hidden fixed inset-0 z-50 bg-[#050d15]/90 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="fade-in w-full max-w-md rounded-2xl bg-gradient-to-b from-[#1e3a5f] to-[#0f2537] border-2 border-[#d4af37] p-6 text-center shadow-2xl">
+      <div class="text-5xl mb-2">👑</div>
+      <h2 class="font-royal text-2xl font-extrabold text-[#f2d06b] mb-1">SARKIN KASUWA!</h2>
+      <p id="victoryText" class="text-sm text-[#e7dcc5] mb-5"></p>
+      <button onclick="openSetupModal()" class="btn-gold px-6 py-2.5 rounded-xl text-sm uppercase tracking-wider">Play Again</button>
+    </div>
+  </div>
+
+  <!-- ================= FIREBASE MODULE (OPTIONAL ONLINE SYNC) ================= -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'kanopoly-3d';
+    window.__KANOPOLY_FB__ = { enabled: false, appId };
+
+    async function initFirebase() {
+      if (typeof __firebase_config === 'undefined') return;
+      try {
+        const config = JSON.parse(__firebase_config);
+        const app = initializeApp(config);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+        window.__KANOPOLY_FB__ = {
+          enabled: true,
+          appId,
+          auth,
+          db,
+          doc,
+          setDoc,
+          getDoc,
+          onSnapshot
+        };
+      } catch (err) {
+        console.warn('Online multiplayer running in offline fallback:', err);
+      }
+    }
+    initFirebase();
+  </script>
+
+  <!-- ================= CORE GAME ENGINE ================= -->
+  <script>
+    /* ================= DATA: TOKENS & 24 KANO SPACES ================= */
+    const TOKENS = [
+      { id: 'dala', name: 'Dala Pyramid', emoji: '🥜', color: '#b45309' },
+      { id: 'dye', name: 'Dye Pot', emoji: '🏺', color: '#1e3a8a' },
+      { id: 'kakaki', name: 'Kakaki', emoji: '🎺', color: '#d4af37' },
+      { id: 'tuntu', name: 'Tuntu Pouf', emoji: '🛋️', color: '#991b1b' },
+      { id: 'keke', name: 'Keke Napep', emoji: '🛺', color: '#059669' },
+      { id: 'daf', name: 'Daf Truck', emoji: '🚚', color: '#0284c7' }
+    ];
+
+    const GROUPS = {
+      brown: { label: 'Street Markets', color: '#8d4f2a' },
+      craft: { label: 'Heritage Crafts', color: '#2563eb' },
+      transit: { label: 'Logistics', color: '#db2777' },
+      agro: { label: 'Agro Commodities', color: '#d97706' },
+      retail: { label: 'Trade & Textile', color: '#dc2626' },
+      industry: { label: 'Industrial', color: '#ca8a04' },
+      prime: { label: 'Prime Kano', color: '#059669' },
+      tech: { label: 'Tech & Innovation', color: '#00e5ff' }
+    };
+
+    // Exact 7x7 perimeter mapping (24 tiles clockwise starting bottom-left = Sabon Zongo GO)
+    const BOARD_COORDS = [
+      [7,1],[7,2],[7,3],[7,4],[7,5],[7,6],[7,7], // 0..6 bottom
+      [6,7],[5,7],[4,7],[3,7],[2,7],[1,7],       // 7..12 right
+      [1,6],[1,5],[1,4],[1,3],[1,2],[1,1],       // 13..18 top
+      [2,1],[3,1],[4,1],[5,1],[6,1]              // 19..23 left
+    ];
+
+    const SPACES = [
+      { id: 0, type: 'go', name: 'Sabon Zongo', sub: 'GO · +₦200k', emoji: '🚩' },
+      { id: 1, type: 'prop', group: 'brown', name: 'Rimi Market', price: 120000, rent: 24000, buildCost: 60000 },
+      { id: 2, type: 'card', deck: 'amana', name: 'Amana', sub: 'Trust Card', emoji: '🤝' },
+      { id: 3, type: 'prop', group: 'brown', name: 'Galadima Market', price: 140000, rent: 28000, buildCost: 60000 },
+      { id: 4, type: 'prop', group: 'craft', name: 'Kofar Mata', sub: 'Dye Pits', price: 170000, rent: 34000, buildCost: 80000 },
+      { id: 5, type: 'prop', group: 'craft', name: 'Kurmi Works', sub: 'Leather', price: 190000, rent: 38000, buildCost: 80000 },
+      { id: 6, type: 'jail', name: 'Tribunal', sub: 'Visiting / Jail', emoji: '⚖️' },
+
+      { id: 7, type: 'prop', group: 'transit', name: 'Sabon Gari', sub: 'Motor Park', price: 210000, rent: 42000, buildCost: 90000 },
+      { id: 8, type: 'prop', group: 'tech', tech: true, name: 'Startup Kano', sub: 'Maiduguri Rd', price: 240000, rent: 50000, buildCost: 110000 },
+      { id: 9, type: 'card', deck: 'sarkin', name: 'Sarkin Kasuwa', sub: 'Market Card', emoji: '📜' },
+      { id: 10, type: 'prop', group: 'agro', name: 'Dawanau', sub: 'Grain Market', price: 250000, rent: 52000, buildCost: 100000 },
+      { id: 11, type: 'prop', group: 'agro', name: 'Yankura Market', price: 260000, rent: 54000, buildCost: 100000 },
+      { id: 12, type: 'parking', name: 'Durbar Square', sub: 'Free Pot', emoji: '🐎' },
+
+      { id: 13, type: 'prop', group: 'retail', name: 'Farm Centre', sub: 'Phone Hub', price: 280000, rent: 58000, buildCost: 120000 },
+      { id: 14, type: 'prop', group: 'tech', tech: true, name: 'Blue Sapphire', sub: 'Tech Hub', price: 290000, rent: 62000, buildCost: 120000 },
+      { id: 15, type: 'prop', group: 'retail', name: 'Kantin Kwari', sub: 'Textiles', price: 320000, rent: 68000, buildCost: 130000 },
+      { id: 16, type: 'card', deck: 'amana', name: 'Amana', sub: 'Trust Card', emoji: '🤝' },
+      { id: 17, type: 'prop', group: 'industry', name: 'Bompai Estate', sub: 'Industrial', price: 340000, rent: 72000, buildCost: 140000 },
+      { id: 18, type: 'gotojail', name: 'Go to Tribunal', sub: 'Lockdown', emoji: '🚨' },
+
+      { id: 19, type: 'prop', group: 'industry', name: 'Sharada Estate', sub: 'Industrial', price: 360000, rent: 76000, buildCost: 150000 },
+      { id: 20, type: 'prop', group: 'tech', tech: true, name: 'The AI Hub', sub: 'Zoo Road', price: 380000, rent: 82000, buildCost: 160000 },
+      { id: 21, type: 'prop', group: 'prime', name: 'Nassarawa GRA', price: 400000, rent: 88000, buildCost: 170000 },
+      { id: 22, type: 'prop', group: 'tech', tech: true, flagship: true, name: 'Enovatelab Ltd', sub: 'Flagship Hub', price: 460000, rent: 110000, buildCost: 180000 },
+      { id: 23, type: 'prop', group: 'prime', name: 'Gidan Rumfa', sub: 'Emir Precinct', price: 440000, rent: 98000, buildCost: 180000 }
+    ];
+
+    const INVESTMENTS = [
+      { id: 'enovate', name: 'Enovatelab Venture Pool', desc: 'Flagship business & startup growth equity', unit: 150000, baseYield: 0.20, risk: 'High', color: '#00e5ff', emoji: '🚀' },
+      { id: 'dawanau', name: 'Dawanau Grain Futures', desc: 'Seasonal commodity harvest dividends', unit: 100000, baseYield: 0.14, risk: 'Med', color: '#f59e0b', emoji: '🌾' },
+      { id: 'startup', name: 'Kano Startup Seed Pool', desc: 'Early-stage FinTech & SaaS syndicate', unit: 120000, baseYield: 0.17, risk: 'High', color: '#a855f7', emoji: '💡' },
+      { id: 'kedco', name: 'KEDCO Solar Bonds', desc: 'Low-risk clean power infrastructure yield', unit: 80000, baseYield: 0.09, risk: 'Low', color: '#10b981', emoji: '☀️' }
+    ];
+
+    const SARKIN_CARDS = [
+      { title: 'Bumper Groundnut Harvest', body: 'Dawanau grain exports surge across West Africa. Collect ₦150,000.', emoji: '🥜', cash: 150000 },
+      { title: 'Durbar Festival Boom', body: 'Tourists flood Gidan Rumfa & Kantin Kwari. Collect ₦120,000.', emoji: '🐎', cash: 120000 },
+      { title: 'Fuel Hike on Kano-Lagos Line', body: 'Logistics costs spike overnight. Pay ₦80,000 to the Durbar Pot.', emoji: '⛽', cash: -80000, toPot: true },
+      { title: 'Enovatelab Demo Day Grant', body: 'Your startup pitch wins investor backing! Collect ₦180,000.', emoji: '🚀', cash: 180000 },
+      { title: 'Flash Rainstorm Delay', body: 'Market stalls need quick repairs. Pay ₦60,000 to the Durbar Pot.', emoji: '🌧️', cash: -60000, toPot: true }
+    ];
+
+    const AMANA_CARDS = [
+      { title: 'Guild Trust Dividend', body: 'Elders settle a long-standing trade dispute in your favor. Collect ₦110,000.', emoji: '🤝', cash: 110000 },
+      { title: 'Community Zakat Levy', body: 'Contribute ₦70,000 toward the Durbar Pot for community support.', emoji: '🤲', cash: -70000, toPot: true },
+      { title: 'Zero-Interest Credit Line', body: 'Your reputation earns a bonus capital injection of ₦130,000.', emoji: '💼', cash: 130000 },
+      { title: 'Kofar Mata Heritage Prize', body: 'Traditional crafts draw international buyers. Collect ₦90,000.', emoji: '🏺', cash: 90000 }
+    ];
+
+    /* ================= STATE ================= */
+    let players = [];
+    let owners = {}; // spaceId -> { ownerId, level (0..3), bashi (bool), debt (number) }
+    let currentPlayerIdx = 0;
+    let durbarPot = 0;
+    let hasRolled = false;
+    let isBusy = false;
+    let gameActive = false;
+    let lastDice = [4, 3];
+    let logs = [];
+    let selectedTokenIdx = 0;
+
+    // Memory / Undo / Stats
+    let moveHistory = [];
+    let sessionStats = { turns: 0, deals: 0, highestNet: 1500000 };
+    let isPaused = false;
+    const MAX_HISTORY = 12;
+
+    // Sound
+    let soundMuted = false;
+    let audioCtx = null;
+
+    // 3D Camera Orbit State
+    let is3D = true;
+    let camRotX = 32;
+    let camRotZ = 0;
+    let isDraggingBoard = false;
+    let dragStartX = 0, dragStartY = 0;
+    let dragStartRotX = 32, dragStartRotZ = 0;
+
+    // Online Multiplayer State
+    let isOnline = false;
+    let myPlayerId = 0;
+    let roomCode = null;
+    let roomUnsub = null;
+    let isHost = false;
+
+    /* ================= FORMATTERS & AUDIO ================= */
+    function fmt(n) { return '₦' + Math.round(n).toLocaleString(); }
+    function fmtShort(n) {
+      if (Math.abs(n) >= 1000000) return '₦' + (n / 1000000).toFixed(2) + 'M';
+      if (Math.abs(n) >= 1000) return '₦' + Math.round(n / 1000) + 'k';
+      return '₦' + Math.round(n);
+    }
+
+    function playTone(freq = 440, dur = 0.08, type = 'triangle', vol = 0.05) {
+      if (soundMuted) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = type;
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(vol, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(); o.stop(audioCtx.currentTime + dur);
+      } catch (e) {}
+    }
+
+    function toggleMute() {
+      soundMuted = !soundMuted;
+      document.getElementById('btnMute').textContent = soundMuted ? '🔇' : '🔊';
+    }
+
+    /* ================= LOGGING HELPER ================= */
+    function addLog(msg, tone = 'default') {
+      const colorMap = {
+        gold: 'border-[#d4af37]/50 text-[#fde68a]',
+        cyan: 'border-[#00e5ff]/50 text-[#a5f3fc]',
+        red: 'border-[#ef4444]/50 text-[#fca5a5]',
+        green: 'border-[#10b981]/50 text-[#6ee7b7]',
+        default: 'border-white/10 text-[#e7dcc5]'
+      };
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      logs.unshift({ msg, cls: colorMap[tone] || colorMap.default, time });
+      if (logs.length > 35) logs.pop();
+      renderLogs();
+    }
+
+    function renderLogs() {
+      const feed = document.getElementById('logFeed');
+      if (!feed) return;
+      if (logs.length === 0) {
+        feed.innerHTML = `<div class="text-[#e7dcc5]/50 italic text-[11px]">No market activity yet.</div>`;
+        return;
+      }
+      feed.innerHTML = logs.map(l => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-[#07131e]/65 border-l-2 ${l.cls} flex justify-between gap-2">
+          <span class="leading-snug">${l.msg}</span>
+          <span class="text-[9px] opacity-50 shrink-0">${l.time}</span>
+        </div>
+      `).join('');
+    }
+
+    /* ================= 3D CAMERA & DRAG-TO-ORBIT ================= */
+    function applyCamera() {
+      const wrap = document.getElementById('boardWrapper');
+      if (!wrap) return;
+      if (is3D) {
+        wrap.style.transform = `rotateX(${camRotX}deg) rotateZ(${camRotZ}deg)`;
+        document.getElementById('btnViewToggle').textContent = '🧊 3D View';
+      } else {
+        wrap.style.transform = `rotateX(0deg) rotateZ(0deg)`;
+        document.getElementById('btnViewToggle').textContent = '🗺️ 2D View';
+      }
+    }
+
+    function toggle3DView() {
+      is3D = !is3D;
+      applyCamera();
+    }
+
+    function resetCameraAngle() {
+      is3D = true;
+      camRotX = 32;
+      camRotZ = 0;
+      applyCamera();
+    }
+
+    function initBoardOrbit() {
+      const wrap = document.getElementById('boardWrapper');
+      if (!wrap) return;
+
+      const onStart = (x, y) => {
+        if (!is3D) return;
+        isDraggingBoard = true;
+        dragStartX = x; dragStartY = y;
+        dragStartRotX = camRotX; dragStartRotZ = camRotZ;
+        wrap.classList.add('dragging');
+      };
+      const onMove = (x, y) => {
+        if (!isDraggingBoard || !is3D) return;
+        const dx = x - dragStartX;
+        const dy = y - dragStartY;
+        camRotZ = Math.max(-45, Math.min(45, dragStartRotZ + dx * 0.16));
+        camRotX = Math.max(8, Math.min(58, dragStartRotX - dy * 0.16));
+        applyCamera();
+      };
+      const onEnd = () => {
+        isDraggingBoard = false;
+        wrap.classList.remove('dragging');
+      };
+
+      wrap.addEventListener('mousedown', e => { if (!e.target.closest('.tile') && !e.target.closest('button')) onStart(e.clientX, e.clientY); });
+      window.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
+      window.addEventListener('mouseup', onEnd);
+
+      wrap.addEventListener('touchstart', e => {
+        if (!e.target.closest('.tile') && !e.target.closest('button') && e.touches[0]) {
+          onStart(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+      window.addEventListener('touchmove', e => {
+        if (isDraggingBoard && e.touches[0]) onMove(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      window.addEventListener('touchend', onEnd);
+    }
+
+    /* ================= 3D DICE ================= */
+    const DICE_ROTS = {
+      1: [0, 0],
+      2: [0, -90],
+      3: [0, -180],
+      4: [0, 90],
+      5: [-90, 0],
+      6: [90, 0]
+    };
+
+    function setCubeFace(id, val, spin = false) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const [rx, ry] = DICE_ROTS[val] || [0, 0];
+      const extraX = spin ? 360 * (Math.floor(Math.random() * 2) + 1) : 0;
+      const extraY = spin ? 360 * (Math.floor(Math.random() * 2) + 1) : 0;
+      el.style.transform = `rotateX(${rx + extraX}deg) rotateY(${ry + extraY}deg)`;
+    }
+
+    /* ================= MEMORY / UNDO HISTORY ================= */
+    function saveSnapshot() {
+      if (isOnline || !gameActive) return;
+      try {
+        moveHistory.push(JSON.stringify({
+          players, owners, currentPlayerIdx, durbarPot, hasRolled, lastDice, logs: logs.slice(0, 25), sessionStats
+        }));
+        if (moveHistory.length > MAX_HISTORY) moveHistory.shift();
+        updateUndoButton();
+      } catch (e) {}
+    }
+
+    function updateUndoButton() {
+      const btn = document.getElementById('btnUndo');
+      if (btn) btn.disabled = isOnline || !gameActive || isBusy || moveHistory.length === 0;
+    }
+
+    function undoLastMove() {
+      if (isOnline || isBusy || moveHistory.length === 0) return;
+      try {
+        const snap = JSON.parse(moveHistory.pop());
+        players = snap.players;
+        owners = snap.owners;
+        currentPlayerIdx = snap.currentPlayerIdx;
+        durbarPot = snap.durbarPot;
+        hasRolled = snap.hasRolled;
+        lastDice = snap.lastDice || [4, 3];
+        logs = snap.logs || [];
+        sessionStats = snap.sessionStats || sessionStats;
+        setCubeFace('cube1', lastDice[0]);
+        setCubeFace('cube2', lastDice[1]);
+        addLog('↩ <strong>Rewound</strong> to previous move.', 'cyan');
+        updateUI();
+        updateUndoButton();
+      } catch (e) { console.error('Undo failed', e); }
+    }
+
+    /* ================= NET WORTH ================= */
+    function calcNetWorth(p) {
+      let propVal = 0;
+      for (const [sid, info] of Object.entries(owners)) {
+        if (info.ownerId === p.id) {
+          const sp = SPACES[sid];
+          propVal += sp.price + (info.level || 0) * (sp.buildCost || 0) - (info.debt || 0);
+        }
+      }
+      let invVal = 0;
+      for (const inv of INVESTMENTS) {
+        invVal += (p.investments?.[inv.id] || 0) * inv.unit;
+      }
+      return { cash: p.cash, propVal, invVal, total: p.cash + propVal + invVal };
+    }
+
+    /* ================= RENDERING: BOARD & LEDGER ================= */
+    function buildStructureHTML(sp, info) {
+      if (!info || info.level <= 0) return '';
+      if (sp.flagship) {
+        let html = `<div class="mini-enovate" title="Enovatelab Campus"></div>`;
+        for (let i = 1; i < info.level; i++) html += `<div class="mini-tech"></div>`;
+        return `<div class="structures-wrap">${html}</div>`;
+      }
+      if (sp.tech) {
+        let html = '';
+        for (let i = 0; i < info.level; i++) html += `<div class="mini-tech"></div>`;
+        return `<div class="structures-wrap">${html}</div>`;
+      }
+      if (info.level >= 3) {
+        return `<div class="structures-wrap"><div class="mini-plaza"></div></div>`;
+      }
+      let html = '';
+      for (let i = 0; i < info.level; i++) html += `<div class="mini-shago"></div>`;
+      return `<div class="structures-wrap">${html}</div>`;
+    }
+
+    function renderBoard() {
+      const grid = document.getElementById('boardGrid');
+      if (!grid) return;
+      // Remove existing tiles, keep .board-center
+      grid.querySelectorAll('.tile').forEach(el => el.remove());
+
+      SPACES.forEach((sp, idx) => {
+        const [r, c] = BOARD_COORDS[idx];
+        const tile = document.createElement('div');
+        tile.style.gridRow = r;
+        tile.style.gridColumn = c;
+        tile.dataset.id = sp.id;
+        tile.onclick = () => openTileModal(sp.id, false);
+
+        const ownerInfo = owners[sp.id];
+        const ownerPlayer = ownerInfo ? players.find(p => p.id === ownerInfo.ownerId) : null;
+
+        if (sp.type === 'go' || sp.type === 'jail' || sp.type === 'parking' || sp.type === 'gotojail') {
+          tile.className = 'tile tile-corner';
+          tile.innerHTML = `
+            <span class="text-sm sm:text-lg leading-none">${sp.emoji}</span>
+            <div class="tile-name text-[#f2d06b]">${sp.name}</div>
+            <div class="tile-price text-[#e7dcc5]/75">${sp.sub}</div>
+          `;
+        } else if (sp.type === 'card') {
+          tile.className = 'tile tile-card';
+          tile.innerHTML = `
+            <span class="text-sm sm:text-base leading-none">${sp.emoji}</span>
+            <div class="tile-name text-[#8c3723]">${sp.name}</div>
+            <div class="tile-price text-[#5c3d2e]">${sp.sub}</div>
+          `;
+        } else {
+          const grp = GROUPS[sp.group];
+          tile.className = `tile ${sp.flagship ? 'tile-enovate' : (sp.tech ? 'tile-tech' : '')}`;
+          tile.innerHTML = `
+            <div class="tile-bar" style="background:${sp.flagship ? 'linear-gradient(90deg,#00e5ff,#1e3a5f,#00e5ff)' : grp.color}"></div>
+            ${buildStructureHTML(sp, ownerInfo)}
+            ${ownerInfo?.bashi ? `<span class="bashi-badge">BASHI</span>` : ''}
+            <div class="flex-1 flex flex-col justify-center px-0.5">
+              <div class="tile-name">${sp.name}</div>
+              ${sp.sub ? `<div class="text-[6px] sm:text-[7.5px] text-center opacity-70 leading-tight">${sp.sub}</div>` : ''}
+            </div>
+            <div class="tile-price ${sp.tech ? 'text-[#67e8f9]' : 'text-[#5a3b14]'}">${fmtShort(sp.price)}</div>
+            ${ownerPlayer ? `<span class="owner-dot" style="background:${ownerPlayer.token.color}" title="Owned by ${ownerPlayer.name}"></span>` : ''}
+          `;
+        }
+
+        // Player tokens resting on this tile
+        const occupants = players.filter(p => !p.bankrupt && p.pos === sp.id);
+        if (occupants.length > 0) {
+          const tRow = document.createElement('div');
+          tRow.className = 'tokens-row';
+          occupants.forEach(p => {
+            const b = document.createElement('div');
+            b.className = 'token-badge';
+            b.style.background = p.token.color;
+            b.textContent = p.token.emoji;
+            b.title = p.name;
+            if (p.id === players[currentPlayerIdx]?.id) {
+              b.style.boxShadow = '0 0 0 2px #f2d06b, 0 4px 10px rgba(0,0,0,0.75)';
+            }
+            tRow.appendChild(b);
+          });
+          tile.appendChild(tRow);
+        }
+
+        grid.appendChild(tile);
+      });
+    }
+
+    function renderPlayers() {
+      const panel = document.getElementById('playersPanel');
+      if (!panel) return;
+      const active = players[currentPlayerIdx];
+      panel.innerHTML = players.map(p => {
+        const nw = calcNetWorth(p);
+        const totalForBar = Math.max(1, nw.cash + Math.max(0, nw.propVal) + nw.invVal);
+        const cashPct = (Math.max(0, nw.cash) / totalForBar) * 100;
+        const propPct = (Math.max(0, nw.propVal) / totalForBar) * 100;
+        const invPct = (Math.max(0, nw.invVal) / totalForBar) * 100;
+        const isTurn = active && p.id === active.id && !p.bankrupt;
+        const propsCount = Object.values(owners).filter(o => o.ownerId === p.id).length;
+
+        return `
+          <div class="p-2.5 rounded-xl border transition ${isTurn ? 'bg-[#1e3a5f]/90 border-[#f2d06b] shadow-lg' : 'bg-[#07131e]/70 border-white/10'} ${p.bankrupt ? 'opacity-45 grayscale' : ''}">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-7 h-7 rounded-full flex items-center justify-center text-sm border border-white/80 shrink-0" style="background:${p.token.color}">${p.token.emoji}</span>
+                <div class="min-w-0">
+                  <div class="text-xs font-extrabold text-white truncate flex items-center gap-1">
+                    ${p.name}
+                    ${p.isAI ? '<span class="text-[9px] px-1 rounded bg-[#0e7490] text-[#cffafe]">AI</span>' : ''}
+                    ${p.inJail ? '<span class="text-[9px] px-1 rounded bg-[#991b1b] text-[#fecaca]">JAIL</span>' : ''}
+                  </div>
+                  <div class="text-[10px] text-[#e7dcc5]/70">${propsCount} hubs · Inv ${fmtShort(nw.invVal)}</div>
+                </div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="text-xs font-extrabold text-[#f2d06b]">${fmtShort(p.cash)}</div>
+                <div class="text-[9px] text-[#a5f3fc]">NW ${fmtShort(nw.total)}</div>
+              </div>
+            </div>
+            <!-- Net Worth Breakdown Bar -->
+            <div class="w-full h-1.5 rounded-full bg-black/50 overflow-hidden flex">
+              <div style="width:${cashPct}%; background:#d4af37" title="Cash"></div>
+              <div style="width:${propPct}%; background:#c2593f" title="Properties"></div>
+              <div style="width:${invPct}%; background:#00e5ff" title="Investments"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateUI() {
+      renderBoard();
+      renderPlayers();
+      document.getElementById('durbarPotDisplay').textContent = fmt(durbarPot);
+
+      const p = players[currentPlayerIdx];
+      const isMyTurn = !isOnline || (p && p.id === myPlayerId);
+      const badge = document.getElementById('turnIndicatorBadge');
+      if (p && gameActive) {
+        badge.textContent = p.bankrupt ? '' : (isMyTurn ? `${p.token.emoji} ${p.name}'s Turn` : `⏳ Waiting for ${p.name}...`);
+      }
+
+      const btnRoll = document.getElementById('btnRoll');
+      const btnEnd = document.getElementById('btnEndTurn');
+      const btnPay = document.getElementById('btnPayTribunal');
+
+      if (!gameActive || !p || p.isAI || !isMyTurn) {
+        btnRoll.classList.remove('hidden');
+        btnRoll.disabled = true;
+        btnEnd.classList.add('hidden');
+        btnPay.classList.add('hidden');
+      } else {
+        if (!hasRolled) {
+          btnRoll.classList.remove('hidden');
+          btnRoll.disabled = isBusy;
+          btnEnd.classList.add('hidden');
+          if (p.inJail && p.cash >= 100000) btnPay.classList.remove('hidden');
+          else btnPay.classList.add('hidden');
+        } else {
+          btnRoll.classList.add('hidden');
+          btnEnd.classList.remove('hidden');
+          btnEnd.disabled = isBusy;
+          btnPay.classList.add('hidden');
+        }
+      }
+      updateUndoButton();
+    }
+
+    /* ================= LOBBY & TOKEN PICKER ================= */
+    function renderTokenPicker() {
+      const box = document.getElementById('tokenPicker');
+      if (!box) return;
+      box.innerHTML = TOKENS.map((t, i) => `
+        <button type="button" onclick="selectedTokenIdx=${i}; renderTokenPicker();" class="h-10 rounded-xl border-2 flex items-center justify-center text-lg transition ${selectedTokenIdx === i ? 'border-[#00e5ff] bg-[#1e3a5f] scale-105' : 'border-white/15 bg-[#07131e] opacity-75'}">
+          ${t.emoji}
+        </button>
+      `).join('');
+    }
+
+    function switchLobbyTab(tab) {
+      const isLoc = tab === 'local';
+      document.getElementById('panelLocal').classList.toggle('hidden', !isLoc);
+      document.getElementById('panelOnline').classList.toggle('hidden', isLoc);
+      document.getElementById('tabLocal').className = isLoc ? 'py-2 rounded-lg text-xs font-extrabold bg-[#d4af37] text-[#161005] transition' : 'py-2 rounded-lg text-xs font-extrabold text-[#e7dcc5] hover:text-white transition';
+      document.getElementById('tabOnline').className = !isLoc ? 'py-2 rounded-lg text-xs font-extrabold bg-[#00e5ff] text-[#031922] transition' : 'py-2 rounded-lg text-xs font-extrabold text-[#e7dcc5] hover:text-white transition';
+    }
+
+    function openSetupModal() {
+      gameActive = false;
+      isPaused = false;
+      document.getElementById('setupModal').classList.remove('hidden');
+      document.getElementById('victoryModal').classList.add('hidden');
+      renderTokenPicker();
+    }
+
+    function startLocalGame() {
+      isOnline = false;
+      roomCode = null;
+      document.getElementById('roomBadge').classList.add('hidden');
+      document.getElementById('onlineStatusPill').textContent = 'Local Mode';
+
+      const name = document.getElementById('localPlayerName').value.trim() || 'Sarkin Trade';
+      const mode = document.getElementById('localModeSelect').value;
+      const myToken = TOKENS[selectedTokenIdx];
+      const otherTokens = TOKENS.filter((_, i) => i !== selectedTokenIdx);
+
+      players = [{ id: 0, name, token: myToken, cash: 1500000, pos: 0, inJail: false, jailTurns: 0, bankrupt: false, isAI: false, investments: {} }];
+      if (mode === '2p') {
+        players.push({ id: 1, name: 'Player 2', token: otherTokens[0], cash: 1500000, pos: 0, inJail: false, jailTurns: 0, bankrupt: false, isAI: false, investments: {} });
+      } else {
+        const aiCount = parseInt(mode, 10) || 2;
+        const aiNames = ['Alhaji Musa', 'Hajiya Amina', 'Tech Aminu'];
+        for (let i = 0; i < aiCount; i++) {
+          players.push({ id: i + 1, name: aiNames[i], token: otherTokens[i], cash: 1500000, pos: 0, inJail: false, jailTurns: 0, bankrupt: false, isAI: true, investments: {} });
+        }
+      }
+
+      owners = {}; durbarPot = 0; currentPlayerIdx = 0; hasRolled = false; isBusy = false; gameActive = true; logs = [];
+      moveHistory = []; sessionStats = { turns: 0, deals: 0, highestNet: 1500000 }; isPaused = false;
+      myPlayerId = 0;
+
+      document.getElementById('setupModal').classList.add('hidden');
+      setCubeFace('cube1', lastDice[0]);
+      setCubeFace('cube2', lastDice[1]);
+      addLog('🏛️ Welcome to <strong>Kanopoly 3D</strong>! Explore Kano markets &amp; flagship <strong>Enovatelab Limited</strong>.', 'gold');
+      updateUI();
+      updateUndoButton();
+    }
+
+    /* ================= ONLINE MULTIPLAYER (FIRESTORE) ================= */
+    function genCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let s = '';
+      for (let i = 0; i < 4; i++) s += chars[Math.floor(Math.random() * chars.length)];
+      return s;
+    }
+
+    function copyRoomCode() {
+      if (!roomCode) return;
+      const tmp = document.createElement('textarea');
+      tmp.value = roomCode;
+      document.body.appendChild(tmp);
+      tmp.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(tmp);
+      addLog(`📋 Copied room code <strong>${roomCode}</strong>`, 'cyan');
+    }
+
+    async function createOnlineRoom() {
+      const errEl = document.getElementById('onlineErrorMsg');
+      const fb = window.__KANOPOLY_FB__;
+      if (!fb?.enabled) {
+        errEl.textContent = 'Cloud multiplayer requires Firebase config. Use Solo / Local mode for instant play!';
+        return;
+      }
+      errEl.textContent = '';
+      roomCode = genCode();
+      isOnline = true;
+      isHost = true;
+      myPlayerId = 0;
+      const name = document.getElementById('onlinePlayerName').value.trim() || 'Host';
+      const initial = {
+        status: 'lobby',
+        players: [{ id: 0, name, token: TOKENS[0], cash: 1500000, pos: 0, inJail: false, jailTurns: 0, bankrupt: false, isAI: false, investments: {} }],
+        owners: {},
+        durbarPot: 0,
+        currentPlayerIdx: 0,
+        hasRolled: false,
+        lastDice: [4, 3],
+        logs: [{ msg: `🌐 Room <strong>${roomCode}</strong> created.`, cls: 'border-[#00e5ff]/50 text-[#a5f3fc]', time: 'now' }]
+      };
+      const ref = fb.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'kanopoly_rooms', roomCode);
+      await fb.setDoc(ref, initial);
+      subscribeRoom(ref);
+      showLobbyUI();
+    }
+
+    async function joinOnlineRoom() {
+      const errEl = document.getElementById('onlineErrorMsg');
+      const fb = window.__KANOPOLY_FB__;
+      if (!fb?.enabled) {
+        errEl.textContent = 'Cloud multiplayer requires Firebase config. Use Solo / Local mode for instant play!';
+        return;
+      }
+      const code = document.getElementById('joinCodeInput').value.trim().toUpperCase();
+      if (code.length !== 4) { errEl.textContent = 'Enter a valid 4-character Room Code.'; return; }
+      errEl.textContent = '';
+      const ref = fb.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'kanopoly_rooms', code);
+      const snap = await fb.getDoc(ref);
+      if (!snap.exists()) { errEl.textContent = 'Room not found.'; return; }
+      const data = snap.data();
+      if (data.status !== 'lobby') { errEl.textContent = 'Match already started.'; return; }
+      if (data.players.length >= 4) { errEl.textContent = 'Room is full.'; return; }
+
+      roomCode = code;
+      isOnline = true;
+      isHost = false;
+      myPlayerId = data.players.length;
+      const name = document.getElementById('onlinePlayerName').value.trim() || `Trader ${myPlayerId + 1}`;
+      data.players.push({ id: myPlayerId, name, token: TOKENS[myPlayerId % TOKENS.length], cash: 1500000, pos: 0, inJail: false, jailTurns: 0, bankrupt: false, isAI: false, investments: {} });
+      await fb.setDoc(ref, data);
+      subscribeRoom(ref);
+      showLobbyUI();
+    }
+
+    function subscribeRoom(ref) {
+      const fb = window.__KANOPOLY_FB__;
+      if (roomUnsub) roomUnsub();
+      roomUnsub = fb.onSnapshot(ref, snap => {
+        if (!snap.exists()) return;
+        const d = snap.data();
+        players = d.players || [];
+        owners = d.owners || {};
+        durbarPot = d.durbarPot || 0;
+        currentPlayerIdx = d.currentPlayerIdx || 0;
+        hasRolled = !!d.hasRolled;
+        lastDice = d.lastDice || [4, 3];
+        logs = d.logs || [];
+
+        if (d.status === 'lobby') {
+          document.getElementById('lobbyPlayersList').innerHTML = players.map(p => `<div class="flex items-center gap-2"><span>${p.token.emoji}</span><strong>${p.name}</strong></div>`).join('');
+        } else if (d.status === 'playing') {
+          gameActive = true;
+          document.getElementById('setupModal').classList.add('hidden');
+          document.getElementById('roomBadge').textContent = `Room ${roomCode}`;
+          document.getElementById('roomBadge').classList.remove('hidden');
+          document.getElementById('onlineStatusPill').textContent = `Online · ${roomCode}`;
+          setCubeFace('cube1', lastDice[0]);
+          setCubeFace('cube2', lastDice[1]);
+          renderLogs();
+          updateUI();
+        }
+      }, err => console.error('Room sync error:', err));
+    }
+
+    function showLobbyUI() {
+      document.getElementById('onlineLobbyArea').classList.remove('hidden');
+      document.getElementById('lobbyRoomCode').textContent = roomCode;
+      document.getElementById('btnStartOnlineHost').classList.toggle('hidden', !isHost);
+    }
+
+    async function pushOnlineState() {
+      if (!isOnline || !roomCode) return;
+      const fb = window.__KANOPOLY_FB__;
+      if (!fb?.enabled) return;
+      const ref = fb.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'kanopoly_rooms', roomCode);
+      await fb.setDoc(ref, { status: 'playing', players, owners, durbarPot, currentPlayerIdx, hasRolled, lastDice, logs: logs.slice(0, 25) });
+    }
+
+    async function startOnlineGame() {
+      if (!isHost) return;
+      await pushOnlineState();
+    }
+
+    /* ================= TURN & GAMEPLAY ================= */
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    async function handleRollClick() {
+      const p = players[currentPlayerIdx];
+      if (!gameActive || isPaused || isBusy || hasRolled || !p || p.bankrupt) return;
+      if (isOnline && p.id !== myPlayerId) return;
+
+      saveSnapshot();
+      sessionStats.turns++;
+      isBusy = true; updateUI();
+
+      const d1 = Math.floor(Math.random() * 6) + 1;
+      const d2 = Math.floor(Math.random() * 6) + 1;
+      lastDice = [d1, d2];
+      playTone(320, 0.1, 'square', 0.04);
+      setCubeFace('cube1', d1, true);
+      setCubeFace('cube2', d2, true);
+      await sleep(700);
+      setCubeFace('cube1', d1, false);
+      setCubeFace('cube2', d2, false);
+
+      const total = d1 + d2;
+      if (p.inJail) {
+        if (d1 === d2 || p.jailTurns >= 2) {
+          p.inJail = false;
+          p.jailTurns = 0;
+          addLog(`⚖️ <strong>${p.name}</strong> cleared the Kasuwa Tribunal!`, 'green');
+        } else {
+          p.jailTurns++;
+          addLog(`⚖️ <strong>${p.name}</strong> rolled ${d1}+${d2} — still at the Tribunal.`, 'red');
+          hasRolled = true; isBusy = false; updateUI(); pushOnlineState();
+          if (p.isAI) { await sleep(650); endTurn(); }
+          return;
+        }
+      }
+
+      addLog(`🎲 <strong>${p.name}</strong> rolled <strong>${d1} + ${d2} = ${total}</strong>.`, 'default');
+
+      // Step-by-step bouncy hop
+      for (let i = 0; i < total; i++) {
+        p.pos = (p.pos + 1) % SPACES.length;
+        if (p.pos === 0) {
+          p.cash += 200000;
+          playTone(580, 0.12, 'triangle', 0.06);
+          addLog(`🚩 <strong>${p.name}</strong> passed Sabon Zongo (GO) — collected <strong>₦200,000</strong>!`, 'gold');
+          payDividends(p);
+        }
+        renderBoard();
+        await sleep(140);
+      }
+
+      hasRolled = true;
+      await handleLanding(p);
+      isBusy = false;
+      updateUI();
+      pushOnlineState();
+
+      if (p.isAI && gameActive) {
+        await sleep(750);
+        endTurn();
+      }
+    }
+
+    function payDividends(p) {
+      let totalDiv = 0;
+      for (const inv of INVESTMENTS) {
+        const units = p.investments?.[inv.id] || 0;
+        if (units > 0) {
+          const swing = 0.75 + Math.random() * 0.65;
+          totalDiv += Math.round(units * inv.unit * inv.baseYield * swing);
+        }
+      }
+      if (totalDiv > 0) {
+        p.cash += totalDiv;
+        addLog(`📈 <strong>${p.name}</strong> received <strong>${fmt(totalDiv)}</strong> in investment dividends!`, 'cyan');
+      }
+    }
+
+    function payTribunalFine() {
+      const p = players[currentPlayerIdx];
+      if (!p || !p.inJail || p.cash < 100000) return;
+      saveSnapshot();
+      p.cash -= 100000;
+      durbarPot += 100000;
+      p.inJail = false;
+      p.jailTurns = 0;
+      playTone(420, 0.1, 'triangle', 0.05);
+      addLog(`⚖️ <strong>${p.name}</strong> paid ₦100,000 settlement to leave Tribunal.`, 'gold');
+      updateUI();
+      pushOnlineState();
+    }
+
+    async function handleLanding(p) {
+      const sp = SPACES[p.pos];
+      if (sp.type === 'gotojail') {
+        p.pos = 6;
+        p.inJail = true;
+        p.jailTurns = 0;
+        playTone(180, 0.25, 'sawtooth', 0.05);
+        addLog(`🚨 <strong>${p.name}</strong> sent to Kasuwa Tribunal!`, 'red');
+        return;
+      }
+      if (sp.type === 'parking' && durbarPot > 0) {
+        p.cash += durbarPot;
+        addLog(`🎉 <strong>${p.name}</strong> won the Durbar Pot: <strong>${fmt(durbarPot)}</strong>!`, 'gold');
+        durbarPot = 0;
+        return;
+      }
+      if (sp.type === 'card') {
+        drawCard(p, sp.deck);
+        return;
+      }
+      if (sp.type === 'prop') {
+        const info = owners[sp.id];
+        if (!info) {
+          if (p.isAI) {
+            if (p.cash >= sp.price * 1.15) executeBuy(sp.id, false);
+            else if (p.cash >= sp.price * 0.6) executeBuy(sp.id, true);
+          } else {
+            openTileModal(sp.id, true);
+          }
+        } else if (info.ownerId !== p.id) {
+          const owner = players.find(pl => pl.id === info.ownerId);
+          if (owner && !owner.bankrupt) {
+            if (info.bashi) {
+              addLog(`💳 <strong>${sp.name}</strong> is on Bashi credit — rent frozen!`, 'cyan');
+            } else {
+              const rent = calcRent(sp, info);
+              p.cash -= rent;
+              owner.cash += rent;
+              playTone(260, 0.14, 'triangle', 0.05);
+              addLog(`💸 <strong>${p.name}</strong> paid <strong>${fmt(rent)}</strong> rent to <strong>${owner.name}</strong> at ${sp.name}.`, 'red');
+              checkBankruptcy(p);
+            }
+          }
+        }
+      }
+    }
+
+    function calcRent(sp, info) {
+      const mult = [1, 1.8, 2.7, 4.0][info.level || 0] || 1;
+      const groupSpaces = SPACES.filter(s => s.group === sp.group);
+      const ownsAll = groupSpaces.every(s => owners[s.id]?.ownerId === info.ownerId);
+      return Math.round(sp.rent * mult * (ownsAll ? 1.25 : 1));
+    }
+
+    function hasFullGroup(playerId, groupKey) {
+      return SPACES.filter(s => s.group === groupKey).every(s => owners[s.id]?.ownerId === playerId);
+    }
+
+    function executeBuy(spaceId, onBashi) {
+      const p = players[currentPlayerIdx];
+      const sp = SPACES[spaceId];
+      if (!p || !sp || owners[spaceId]) return;
+      sessionStats.deals++;
+      if (onBashi) {
+        const down = Math.round(sp.price * 0.5);
+        if (p.cash < down) return;
+        p.cash -= down;
+        owners[spaceId] = { ownerId: p.id, level: 0, bashi: true, debt: sp.price - down };
+        playTone(460, 0.12, 'triangle', 0.05);
+        addLog(`💳 <strong>${p.name}</strong> acquired <strong>${sp.name}</strong> on Bashi (50% down: ${fmt(down)}).`, 'cyan');
+      } else {
+        if (p.cash < sp.price) return;
+        p.cash -= sp.price;
+        owners[spaceId] = { ownerId: p.id, level: 0, bashi: false, debt: 0 };
+        playTone(540, 0.14, 'triangle', 0.06);
+        addLog(`🏠 <strong>${p.name}</strong> bought <strong>${sp.name}</strong> for ${fmt(sp.price)}.`, 'gold');
+      }
+      closeTileModal();
+      updateUI();
+      pushOnlineState();
+    }
+
+    function settleBashi(spaceId) {
+      const p = players[currentPlayerIdx];
+      const info = owners[spaceId];
+      if (!info || info.ownerId !== p.id || !info.bashi || p.cash < info.debt) return;
+      saveSnapshot();
+      p.cash -= info.debt;
+      info.debt = 0;
+      info.bashi = false;
+      playTone(620, 0.12, 'triangle', 0.06);
+      addLog(`✅ <strong>${p.name}</strong> cleared Bashi debt on <strong>${SPACES[spaceId].name}</strong>!`, 'green');
+      closeTileModal();
+      updateUI();
+      pushOnlineState();
+    }
+
+    function upgradeStructure(spaceId) {
+      const p = players[currentPlayerIdx];
+      const sp = SPACES[spaceId];
+      const info = owners[spaceId];
+      if (!info || info.ownerId !== p.id || info.level >= 3 || info.bashi) return;
+      if (!hasFullGroup(p.id, sp.group) || p.cash < sp.buildCost) return;
+      saveSnapshot();
+      p.cash -= sp.buildCost;
+      info.level++;
+      playTone(720, 0.15, 'triangle', 0.06);
+      const label = sp.flagship ? 'Enovatelab Campus Tower' : (sp.tech ? 'Tech Node' : (info.level === 3 ? 'Plaza Tower' : 'Shago'));
+      addLog(`🏗️ <strong>${p.name}</strong> built a <strong>${label}</strong> at ${sp.name}!`, 'cyan');
+      closeTileModal();
+      updateUI();
+      pushOnlineState();
+    }
+
+    function drawCard(p, deck) {
+      const list = deck === 'sarkin' ? SARKIN_CARDS : AMANA_CARDS;
+      const card = list[Math.floor(Math.random() * list.length)];
+      p.cash += card.cash;
+      if (card.toPot && card.cash < 0) durbarPot += Math.abs(card.cash);
+      playTone(card.cash >= 0 ? 640 : 240, 0.16, 'triangle', 0.05);
+      addLog(`${card.emoji} <strong>${p.name}</strong> drew <em>${card.title}</em> (${card.cash >= 0 ? '+' : ''}${fmtShort(card.cash)}).`, card.cash >= 0 ? 'gold' : 'red');
+
+      if (!p.isAI) {
+        document.getElementById('cardBadge').textContent = deck === 'sarkin' ? 'Sarkin Kasuwa' : 'Amana (Trust)';
+        document.getElementById('cardEmoji').textContent = card.emoji;
+        document.getElementById('cardTitle').textContent = card.title;
+        document.getElementById('cardBody').textContent = card.body;
+        document.getElementById('cardModal').classList.remove('hidden');
+      }
+      checkBankruptcy(p);
+    }
+
+    function closeCardModal() { document.getElementById('cardModal').classList.add('hidden'); }
+
+    function checkBankruptcy(p) {
+      if (p.cash < 0) {
+        p.bankrupt = true;
+        addLog(`💀 <strong>${p.name}</strong> went bankrupt and exited the market!`, 'red');
+        const alive = players.filter(x => !x.bankrupt);
+        if (alive.length === 1) {
+          gameActive = false;
+          const winner = alive[0];
+          const nw = calcNetWorth(winner);
+          document.getElementById('victoryText').textContent = `${winner.name} reigns supreme over Kano's markets & tech hubs with a Net Worth of ${fmt(nw.total)}!`;
+          document.getElementById('victoryModal').classList.remove('hidden');
+        }
+      }
+    }
+
+    function endTurn() {
+      if (!gameActive) return;
+      hasRolled = false;
+      let tries = 0;
+      do {
+        currentPlayerIdx = (currentPlayerIdx + 1) % players.length;
+        tries++;
+      } while (players[currentPlayerIdx].bankrupt && tries <= players.length);
+
+      updateUI();
+      pushOnlineState();
+
+      const next = players[currentPlayerIdx];
+      if (next && next.isAI && gameActive) {
+        setTimeout(() => handleRollClick(), 650);
+      }
+    }
+
+    /* ================= TILE INSPECT / BUY MODAL ================= */
+    function openTileModal(spaceId, justLanded) {
+      const sp = SPACES[spaceId];
+      const p = players[currentPlayerIdx];
+      const info = owners[spaceId];
+      const owner = info ? players.find(x => x.id === info.ownerId) : null;
+      const isMine = owner && p && owner.id === p.id && (!isOnline || p.id === myPlayerId);
+      const grp = sp.group ? GROUPS[sp.group] : null;
+      const card = document.getElementById('tileModalCard');
+
+      let actions = '';
+      if (sp.type === 'prop') {
+        if (!info && justLanded && p && !p.isAI) {
+          actions = `
+            <div class="grid grid-cols-2 gap-2 mt-3">
+              <button onclick="executeBuy(${sp.id}, false)" ${p.cash < sp.price ? 'disabled' : ''} class="btn-gold py-2.5 rounded-xl text-xs">Buy ${fmtShort(sp.price)}</button>
+              <button onclick="executeBuy(${sp.id}, true)" ${p.cash < sp.price * 0.5 ? 'disabled' : ''} class="btn-cyan py-2.5 rounded-xl text-xs">Bashi ${fmtShort(sp.price * 0.5)}</button>
+            </div>
+          `;
+        } else if (isMine) {
+          if (info.bashi) {
+            actions += `<button onclick="settleBashi(${sp.id})" ${p.cash < info.debt ? 'disabled' : ''} class="btn-gold w-full py-2.5 rounded-xl text-xs mt-3">Settle Bashi (${fmtShort(info.debt)})</button>`;
+          } else if (info.level < 3) {
+            const full = hasFullGroup(p.id, sp.group);
+            actions += `<button onclick="upgradeStructure(${sp.id})" ${(!full || p.cash < sp.buildCost) ? 'disabled' : ''} class="btn-cyan w-full py-2.5 rounded-xl text-xs mt-3">${full ? `Build Upgrade (${fmtShort(sp.buildCost)})` : 'Own full sector to build'}</button>`;
+          }
+        }
+      }
+
+      card.innerHTML = `
+        <div class="h-3" style="background:${sp.flagship ? 'linear-gradient(90deg,#00e5ff,#1e3a5f,#00e5ff)' : (grp ? grp.color : '#d4af37')}"></div>
+        <div class="p-4 space-y-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h3 class="font-royal text-lg font-extrabold text-[#f2d06b]">${sp.name}</h3>
+              <p class="text-[11px] text-[#a5f3fc]">${sp.sub || (grp ? grp.label : sp.type.toUpperCase())}</p>
+            </div>
+            <button onclick="closeTileModal()" class="w-7 h-7 rounded-full bg-[#07131e] text-[#f2d06b] font-bold">✕</button>
+          </div>
+          ${sp.type === 'prop' ? `
+            <div class="grid grid-cols-3 gap-2 text-center text-xs bg-[#07131e]/80 p-2.5 rounded-xl border border-white/10">
+              <div><div class="text-[9px] uppercase opacity-60">Price</div><div class="font-bold text-[#f2d06b]">${fmtShort(sp.price)}</div></div>
+              <div><div class="text-[9px] uppercase opacity-60">Rent</div><div class="font-bold text-[#10b981]">${fmtShort(info ? calcRent(sp, info) : sp.rent)}</div></div>
+              <div><div class="text-[9px] uppercase opacity-60">Level</div><div class="font-bold text-[#22d3ee]">${info ? info.level : 0}/3</div></div>
+            </div>
+            <div class="text-[11px] text-[#e7dcc5]/80">Owner: <strong>${owner ? owner.name : 'Available on Market'}</strong>${info?.bashi ? ` <span class="text-[#fca5a5]">(Bashi debt: ${fmt(info.debt)})</span>` : ''}</div>
+          ` : `<p class="text-xs text-[#e7dcc5]/85">${sp.sub || ''}</p>`}
+          ${actions}
+        </div>
+      `;
+      document.getElementById('tileModal').classList.remove('hidden');
+    }
+
+    function closeTileModal() { document.getElementById('tileModal').classList.add('hidden'); }
+
+    /* ================= INVEST EXCHANGE MODAL ================= */
+    function openInvestModal() {
+      const p = players[currentPlayerIdx];
+      const body = document.getElementById('investBody');
+      if (!p) {
+        body.innerHTML = `<div class="text-center text-xs text-[#e7dcc5]/70 py-6">Start a game to trade Kano investments.</div>`;
+      } else {
+        body.innerHTML = `
+          <div class="p-3 rounded-xl bg-[#07131e] border border-[#00e5ff]/30 flex items-center justify-between text-xs">
+            <span class="text-[#e7dcc5]">Active Trader: <strong class="text-white">${p.name}</strong></span>
+            <span class="font-extrabold text-[#f2d06b]">Cash: ${fmt(p.cash)}</span>
+          </div>
+          ${INVESTMENTS.map(inv => {
+            const held = p.investments?.[inv.id] || 0;
+            return `
+              <div class="p-3.5 rounded-xl bg-[#0b1f31] border border-white/15 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span>${inv.emoji}</span>
+                    <span class="text-xs font-extrabold text-white">${inv.name}</span>
+                    <span class="text-[9px] px-1.5 py-0.5 rounded bg-black/40 text-[#a5f3fc]">${inv.risk}</span>
+                  </div>
+                  <p class="text-[10px] text-[#e7dcc5]/75 mt-0.5">${inv.desc}</p>
+                  <div class="text-[10px] mt-1 font-bold" style="color:${inv.color}">Unit: ${fmt(inv.unit)} · Est. ${Math.round(inv.baseYield * 100)}%/GO · Held: ${held}</div>
+                </div>
+                <div class="flex flex-col gap-1.5 shrink-0">
+                  <button onclick="buyInvestment('${inv.id}')" ${(p.cash < inv.unit || p.isAI) ? 'disabled' : ''} class="btn-cyan px-3 py-1.5 rounded-lg text-[10px]">+1 Unit</button>
+                  <button onclick="sellInvestment('${inv.id}')" ${(held <= 0 || p.isAI) ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-[10px] font-bold bg-[#1e3a5f] border border-white/20 text-white disabled:opacity-35">Sell</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        `;
+      }
+      document.getElementById('investModal').classList.remove('hidden');
+    }
+
+    function closeInvestModal() { document.getElementById('investModal').classList.add('hidden'); }
+
+    function buyInvestment(id) {
+      const p = players[currentPlayerIdx];
+      const inv = INVESTMENTS.find(x => x.id === id);
+      if (!p || !inv || p.cash < inv.unit || p.isAI) return;
+      saveSnapshot();
+      p.cash -= inv.unit;
+      p.investments = p.investments || {};
+      p.investments[id] = (p.investments[id] || 0) + 1;
+      sessionStats.deals++;
+      playTone(680, 0.1, 'triangle', 0.05);
+      addLog(`📈 <strong>${p.name}</strong> staked 1 unit in <strong>${inv.name}</strong>.`, 'cyan');
+      openInvestModal();
+      updateUI();
+      pushOnlineState();
+    }
+
+    function sellInvestment(id) {
+      const p = players[currentPlayerIdx];
+      const inv = INVESTMENTS.find(x => x.id === id);
+      if (!p || !inv || !(p.investments?.[id] > 0) || p.isAI) return;
+      saveSnapshot();
+      p.investments[id]--;
+      p.cash += inv.unit;
+      playTone(460, 0.1, 'triangle', 0.05);
+      addLog(`💱 <strong>${p.name}</strong> cashed out 1 unit of <strong>${inv.name}</strong>.`, 'gold');
+      openInvestModal();
+      updateUI();
+      pushOnlineState();
+    }
+
+    /* ================= PAUSE, RULES & LEADERBOARD ================= */
+    function togglePause() {
+      if (!gameActive) return;
+      isPaused = !isPaused;
+      document.getElementById('pauseModal').classList.toggle('hidden', !isPaused);
+    }
+
+    function openRulesModal() { document.getElementById('rulesModal').classList.remove('hidden'); }
+    function closeRulesModal() { document.getElementById('rulesModal').classList.add('hidden'); }
+
+    function openLeaderboardModal() {
+      const sorted = [...players].map(p => ({
+        player: p,
+        nw: calcNetWorth(p),
+        props: Object.values(owners).filter(o => o.ownerId === p.id).length
+      })).sort((a, b) => b.nw.total - a.nw.total);
+
+      const medals = ['🥇', '🥈', '🥉', '4️⃣'];
+      document.getElementById('leaderboardBody').innerHTML = `
+        <div class="grid grid-cols-3 gap-2 text-center mb-2">
+          <div class="p-2 rounded-xl bg-[#07131e] border border-[#d4af37]/30">
+            <div class="text-[9px] uppercase text-[#e7dcc5]/60">Turns</div>
+            <div class="text-sm font-extrabold text-[#f2d06b]">${sessionStats.turns}</div>
+          </div>
+          <div class="p-2 rounded-xl bg-[#07131e] border border-[#d4af37]/30">
+            <div class="text-[9px] uppercase text-[#e7dcc5]/60">Deals</div>
+            <div class="text-sm font-extrabold text-[#22d3ee]">${sessionStats.deals}</div>
+          </div>
+          <div class="p-2 rounded-xl bg-[#07131e] border border-[#d4af37]/30">
+            <div class="text-[9px] uppercase text-[#e7dcc5]/60">Durbar Pot</div>
+            <div class="text-sm font-extrabold text-[#10b981]">${fmtShort(durbarPot)}</div>
+          </div>
+        </div>
+        ${sorted.length === 0 ? `<div class="text-center text-xs text-[#e7dcc5]/60 py-6">Start a match to populate the leaderboard.</div>` :
+          sorted.map((entry, i) => `
+            <div class="p-3 rounded-xl border flex items-center justify-between gap-2 ${i === 0 ? 'bg-[#1e3a5f] border-[#d4af37]' : 'bg-[#0b1f31] border-[#d4af37]/25'}">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="text-lg shrink-0">${medals[i] || (i + 1)}</span>
+                <span class="w-8 h-8 rounded-full flex items-center justify-center text-base border border-white/70 shrink-0" style="background:${entry.player.token.color}">${entry.player.token.emoji}</span>
+                <div class="min-w-0">
+                  <div class="text-xs font-extrabold text-white truncate">${entry.player.name}${entry.player.bankrupt ? ' (Out)' : ''}</div>
+                  <div class="text-[10px] text-[#e7dcc5]/70">${entry.props} hubs · Cash ${fmtShort(entry.nw.cash)} · Inv ${fmtShort(entry.nw.invVal)}</div>
+                </div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="text-[9px] uppercase text-[#d4af37]">Net Worth</div>
+                <div class="text-sm font-extrabold text-[#f2d06b]">${fmtShort(entry.nw.total)}</div>
+              </div>
+            </div>
+          `).join('')}
+      `;
+      document.getElementById('leaderboardModal').classList.remove('hidden');
+    }
+
+    function closeLeaderboardModal() { document.getElementById('leaderboardModal').classList.add('hidden'); }
+
+    /* ================= INIT ================= */
+    window.addEventListener('DOMContentLoaded', () => {
+      renderTokenPicker();
+      renderBoard();
+      renderLogs();
+      setCubeFace('cube1', 4);
+      setCubeFace('cube2', 3);
+      applyCamera();
+      initBoardOrbit();
+    });
+  </script>
+</body>
+</html>

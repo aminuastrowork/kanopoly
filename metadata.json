@@ -1,0 +1,6 @@
+{
+  "name": "Kanopoly 3D: Kano Market & Culture",
+  "description": "An interactive 3D board game celebrating Kano's historic markets, cultural landmarks, tech innovation hubs, and live investment exchange with solo AI, hotseat, and real-time online multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

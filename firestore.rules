@@ -1,0 +1,205 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 4 && code.matches('^[A-Z2-9]{4}$');
+    }
+
+    // ==================== ROOM VALIDATION BLUEPRINT ====================
+    function isValidRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'roomCode', 'hostUid', 'memberUids', 'status', 'players', 'owners',
+          'durbarPot', 'currentPlayerIdx', 'hasRolled', 'lastDice', 'logs',
+          'winnerName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode', 'hostUid', 'memberUids', 'status', 'players', 'owners',
+          'durbarPot', 'currentPlayerIdx', 'hasRolled', 'lastDice', 'logs',
+          'winnerName', 'createdAt', 'updatedAt'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && data.roomCode == roomCode
+        && isValidId(data.hostUid)
+        && data.memberUids is list
+        && data.memberUids.size() >= 1
+        && data.memberUids.size() <= 4
+        && data.memberUids[0] is string
+        && data.hostUid in data.memberUids
+        && data.status is string
+        && data.status in ['lobby', 'playing', 'finished']
+        && data.players is list
+        && data.players.size() >= 1
+        && data.players.size() <= 4
+        && data.players[0] is map
+        && data.owners is map
+        && data.owners.size() <= 24
+        && data.durbarPot is number
+        && data.durbarPot >= 0
+        && data.durbarPot <= 100000000
+        && data.currentPlayerIdx is int
+        && data.currentPlayerIdx >= 0
+        && data.currentPlayerIdx < data.players.size()
+        && data.hasRolled is bool
+        && data.lastDice is list
+        && data.lastDice.size() == 2
+        && data.lastDice[0] is int
+        && data.lastDice[0] >= 1 && data.lastDice[0] <= 6
+        && data.lastDice[1] is int
+        && data.lastDice[1] >= 1 && data.lastDice[1] <= 6
+        && data.logs is list
+        && data.logs.size() <= 35
+        && (data.logs.size() == 0 || data.logs[0] is map)
+        && data.winnerName is string
+        && data.winnerName.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isJoinRoomAction() {
+      return existing().status == 'lobby'
+        && incoming().status == 'lobby'
+        && existing().memberUids.size() < 4
+        && !(request.auth.uid in existing().memberUids)
+        && request.auth.uid in incoming().memberUids
+        && incoming().memberUids.size() == existing().memberUids.size() + 1
+        && incoming().memberUids.hasAll(existing().memberUids)
+        && incoming().players.size() == existing().players.size() + 1
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'players', 'logs', 'updatedAt']);
+    }
+
+    function isStartRoomAction() {
+      return existing().status == 'lobby'
+        && incoming().status == 'playing'
+        && existing().hostUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'players', 'logs', 'updatedAt']);
+    }
+
+    function isPlayTurnAction() {
+      return existing().status == 'playing'
+        && incoming().status in ['playing', 'finished']
+        && request.auth.uid in existing().memberUids
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'players', 'owners', 'durbarPot', 'currentPlayerIdx',
+          'hasRolled', 'lastDice', 'logs', 'status', 'winnerName', 'updatedAt'
+        ]);
+    }
+
+    // ==================== LEADERBOARD VALIDATION BLUEPRINT ====================
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'uid', 'playerName', 'tokenId', 'netWorth', 'turns', 'deals', 'mode', 'isPublic', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'playerName', 'tokenId', 'netWorth', 'turns', 'deals', 'mode', 'isPublic', 'createdAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.playerName is string
+        && data.playerName.size() >= 1
+        && data.playerName.size() <= 24
+        && data.tokenId is string
+        && data.tokenId in ['dala', 'dye', 'kakaki', 'tuntu', 'keke', 'daf']
+        && data.netWorth is number
+        && data.netWorth >= 0
+        && data.netWorth <= 1000000000
+        && data.turns is int
+        && data.turns >= 0
+        && data.turns <= 10000
+        && data.deals is int
+        && data.deals >= 0
+        && data.deals <= 10000
+        && data.mode is string
+        && data.mode in ['local', 'online']
+        && data.isPublic == true
+        && data.createdAt == request.time;
+    }
+
+    // ==================== COLLECTION: /rooms/{roomCode} ====================
+    match /rooms/{roomCode} {
+      allow get: if isVerified()
+        && isValidRoomCode(roomCode)
+        && (resource == null || resource.data.status == 'lobby' || request.auth.uid in resource.data.memberUids);
+
+      allow list: if isVerified()
+        && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isVerified()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().hostUid == request.auth.uid
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && incoming().players.size() == 1
+        && incoming().status == 'lobby'
+        && incoming().winnerName == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && existing().status != 'finished'
+        && incoming().hostUid == existing().hostUid
+        && incoming().roomCode == existing().roomCode
+        && incoming().createdAt == existing().createdAt
+        && (
+          isJoinRoomAction() ||
+          isStartRoomAction() ||
+          isPlayTurnAction()
+        );
+
+      allow delete: if isVerified()
+        && isValidRoomCode(roomCode)
+        && existing().hostUid == request.auth.uid;
+    }
+
+    // ==================== COLLECTION: /leaderboard/{entryId} ====================
+    match /leaderboard/{entryId} {
+      allow get: if isVerified()
+        && isValidId(entryId)
+        && resource.data.isPublic == true;
+
+      allow list: if isVerified()
+        && resource.data.isPublic == true;
+
+      allow create: if isVerified()
+        && isValidId(entryId)
+        && isValidLeaderboardEntry(incoming());
+
+      allow update: if false;
+
+      allow delete: if isVerified()
+        && isValidId(entryId)
+        && existing().uid == request.auth.uid;
+    }
+  }
+}
