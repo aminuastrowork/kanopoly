@@ -20,9 +20,16 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  playButtonClick,
   playCoinChime,
   playDealChime,
+  playDiceDoubles,
+  playDiceRoll,
   playGavelStrike,
+  playPropertyPurchase,
+  playRentPaid,
+  playStructureBuild,
+  playTokenHop,
   playTone,
   playVictoryFanfare,
 } from './audio';
@@ -38,6 +45,7 @@ import {
   TileModal,
   VictoryModal,
 } from './components/GameModals';
+import { KanopolyLogo } from './components/KanopolyLogo';
 import { KasuwaSidebar } from './components/KasuwaSidebar';
 import {
   AuctionModal,
@@ -588,6 +596,39 @@ export default function App() {
     } catch {
       // Ignore URL parse errors
     }
+  }, []);
+
+  // Global tactile synthesized click feedback for all active UI buttons
+  useEffect(() => {
+    const onGlobalButtonClick = (event: MouseEvent) => {
+      if (soundMutedRef.current) return;
+      const target = event.target as HTMLElement | null;
+      if (!target || typeof target.closest !== 'function') return;
+      const btn = target.closest('button');
+      if (!btn || btn.disabled || btn.dataset.sfx === 'none') return;
+
+      const label = (btn.getAttribute('aria-label') || btn.textContent || '').trim().toLowerCase();
+      const cls = btn.className || '';
+      if (
+        label === '✕' ||
+        label.startsWith('close') ||
+        label.startsWith('back') ||
+        label === 'cancel' ||
+        label.startsWith('pass')
+      ) {
+        playButtonClick(false, 'back');
+      } else if (
+        cls.includes('btn-gold') ||
+        cls.includes('btn-cyan') ||
+        cls.includes('btn-terracotta')
+      ) {
+        playButtonClick(false, 'primary');
+      } else {
+        playButtonClick(false, 'soft');
+      }
+    };
+    document.addEventListener('click', onGlobalButtonClick, true);
+    return () => document.removeEventListener('click', onGlobalButtonClick, true);
   }, []);
 
   // Subscribe to Firebase Auth state
@@ -1261,7 +1302,7 @@ export default function App() {
     const diceTuple: [number, number] = [d1, d2];
     const isDoubles = d1 === d2;
 
-    playTone(soundMutedRef.current, 320, 0.1, 'square', 0.04);
+    playDiceRoll(soundMutedRef.current);
     setLastDice(diceTuple);
     setDiceSpinSeed((prev) => prev + 1);
     setIsSpinningDice(true);
@@ -1333,6 +1374,10 @@ export default function App() {
       return;
     }
 
+    if (isDoubles) {
+      playDiceDoubles(soundMutedRef.current);
+    }
+
     pushLog(
       `${p.name} rolled ${d1} + ${d2} = ${total}${isDoubles && !escapedJailOnDoubles ? ' (DOUBLES!)' : ''}.`,
       isDoubles && !escapedJailOnDoubles ? 'cyan' : 'default'
@@ -1363,6 +1408,7 @@ export default function App() {
     for (let step = 0; step < total; step++) {
       if (sessionTokenRef.current !== mySession) return;
       p.pos = (p.pos + 1) % SPACES.length;
+      playTokenHop(soundMutedRef.current, step);
       if (p.pos === 0) {
         creditPassGo();
       }
@@ -1385,7 +1431,7 @@ export default function App() {
             p.cash -= sp.price;
             nextOwners[sp.id] = { ownerId: p.id, level: 0, bashi: false, debt: 0, mortgaged: false };
             nextStats.deals += 1;
-            playDealChime(soundMutedRef.current);
+            playPropertyPurchase(soundMutedRef.current, false);
             spawnFloat(sp.id, `-${fmtShort(sp.price)}`, 'gold');
             pushLog(`${p.name} bought ${sp.name} for ${fmt(sp.price)}.`, 'gold');
           } else if (p.cash >= sp.price * 0.62) {
@@ -1399,7 +1445,7 @@ export default function App() {
               mortgaged: false,
             };
             nextStats.deals += 1;
-            playDealChime(soundMutedRef.current);
+            playPropertyPurchase(soundMutedRef.current, true);
             spawnFloat(sp.id, `BASHI -${fmtShort(down)}`, 'cyan');
             pushLog(`${p.name} acquired ${sp.name} on Bashi (50% down: ${fmt(down)}).`, 'cyan');
           } else {
@@ -1422,7 +1468,7 @@ export default function App() {
             p.cash -= rent;
             owner.cash += rent;
             creditorForDebt = owner.id;
-            playTone(soundMutedRef.current, 260, 0.14, 'triangle', 0.05);
+            playRentPaid(soundMutedRef.current);
             spawnFloat(sp.id, `-${fmtShort(rent)}`, 'red');
             pushLog(`${p.name} paid ${fmt(rent)} rent to ${owner.name} at ${sp.name}.`, 'red');
           }
@@ -1793,7 +1839,7 @@ export default function App() {
           debt: sp.price - down,
           mortgaged: false,
         };
-        playDealChime(soundMutedRef.current);
+        playPropertyPurchase(soundMutedRef.current, true);
         spawnFloat(spaceId, `BASHI -${fmtShort(down)}`, 'cyan');
         logEntry = makeLog(
           `${actor.name} acquired ${sp.name} on Bashi (50% down: ${fmt(down)}).`,
@@ -1803,7 +1849,7 @@ export default function App() {
         if (actor.cash < sp.price) return;
         actor.cash -= sp.price;
         nextOwners[spaceId] = { ownerId: actor.id, level: 0, bashi: false, debt: 0, mortgaged: false };
-        playDealChime(soundMutedRef.current);
+        playPropertyPurchase(soundMutedRef.current, false);
         spawnFloat(spaceId, `-${fmtShort(sp.price)}`, 'gold');
         logEntry = makeLog(`${actor.name} bought ${sp.name} for ${fmt(sp.price)}.`, 'gold');
       }
@@ -1903,7 +1949,7 @@ export default function App() {
         ...s.logs,
       ].slice(0, 35);
 
-      playDealChime(soundMutedRef.current);
+      playStructureBuild(soundMutedRef.current, nextLevel);
       spawnFloat(spaceId, `LV ${nextLevel}!`, 'cyan');
       setPlayers(nextPlayers);
       setOwners(nextOwners);
@@ -3431,6 +3477,7 @@ export default function App() {
             onClick={() => setSetupOpen(true)}
             className="font-royal text-sm sm:text-lg font-extrabold tracking-wide text-[#f2d06b] whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] flex items-center gap-2"
           >
+            <KanopolyLogo variant="medallion" className="w-8 h-8 sm:w-9 sm:h-9" />
             <span>KANOPOLY 3D</span>
             {isOnline && roomCode && (
               <span className="lg:hidden font-mono-num text-[11px] font-bold text-[#a5f3fc] bg-[#0e3a4d] border border-[#00e5ff]/40 px-1.5 py-0.5 rounded-md">

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { ArrowLeft, Check, Link2, Mail } from 'lucide-react';
+import { KanopolyLogo } from './KanopolyLogo';
 import {
   AVATAR_ICONS,
   buildCustomToken,
@@ -311,13 +312,16 @@ export const SetupModal: React.FC<SetupModalProps> = ({
           ) : (
             <div className="w-16" />
           )}
-          <div className="text-center min-w-0">
-            <div className="font-royal text-xl sm:text-2xl font-extrabold text-[#f2d06b] tracking-wider">
-              KANOPOLY 3D
+          <div className="flex items-center justify-center gap-2.5 min-w-0">
+            <KanopolyLogo variant="full" className="w-12 h-12 sm:w-14 sm:h-14 p-0.5 shrink-0" />
+            <div className="text-left min-w-0">
+              <div className="font-royal text-lg sm:text-2xl font-extrabold text-[#f2d06b] tracking-wider leading-tight">
+                KANOPOLY 3D
+              </div>
+              <p className="text-[10px] sm:text-xs text-[#a5f3fc] mt-0.5 truncate">
+                Kano Market, Culture &amp; Tech Innovation
+              </p>
             </div>
-            <p className="text-[11px] sm:text-xs text-[#a5f3fc] mt-0.5 truncate">
-              Kano Market, Culture &amp; Tech Innovation
-            </p>
           </div>
           {(canDismiss || Boolean(onClose)) && onClose ? (
             <button
@@ -1392,6 +1396,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-[#050d15]/88 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="fade-in w-full sm:max-w-xs rounded-t-3xl sm:rounded-2xl bg-[#10263a] border-t-2 sm:border-2 border-[#d4af37] p-6 pb-safe text-center space-y-3 shadow-2xl">
+        <KanopolyLogo variant="medallion" className="w-16 h-16 mx-auto" />
         <h3 className="font-royal text-xl font-extrabold text-[#f2d06b]">Game Paused</h3>
         <button
           type="button"

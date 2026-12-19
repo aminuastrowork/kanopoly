@@ -10,6 +10,7 @@ import {
 } from '../gameData';
 import type { BoardSpace, FloatingEffect, MatchFormat, Player, PropertyOwnership } from '../types';
 import { DiceCube3D } from './DiceCube3D';
+import { KanopolyLogo } from './KanopolyLogo';
 
 const FLOAT_TONE_STYLES: Record<FloatingEffect['tone'], string> = {
   gold: 'bg-[#b18b1f] text-[#fffbeb]',
@@ -250,11 +251,12 @@ export const Board3D: React.FC<Board3DProps> = ({
                   </div>
                 ))}
 
-                <div className="relative z-10 text-center">
-                  <div className="font-royal text-sm sm:text-xl font-extrabold tracking-widest text-[#f2d06b] drop-shadow">
+                <div className="relative z-10 text-center flex flex-col items-center">
+                  <KanopolyLogo variant="medallion" className="w-7 h-7 sm:w-11 sm:h-11 mb-0.5 sm:mb-1" />
+                  <div className="font-royal text-xs sm:text-xl font-extrabold tracking-widest text-[#f2d06b] drop-shadow leading-tight">
                     KANOPOLY 3D
                   </div>
-                  <div className="text-[9px] sm:text-[11px] text-[#a5f3fc] tracking-wider font-semibold">
+                  <div className="text-[8px] sm:text-[11px] text-[#a5f3fc] tracking-wider font-semibold">
                     {formatLabel ? `${formatLabel} · Enovatelab` : 'Markets · Tech · Enovatelab'}
                   </div>
                 </div>
